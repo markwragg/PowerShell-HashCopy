@@ -289,4 +289,27 @@ Describe "Compare-FileHash PS$PSVersion" {
             $Path | Compare-FileHash -Destination $Destination | Should -Be (Join-Path $Path '/somefile.txt')
         }
     }
+
+    Context 'Compare-FileHash with wildcard characters in file and folder names' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/Bracket[Source]'
+            $Destination = Join-Path $TestDrive '/Bracket[Dest]'
+
+            New-Item -ItemType Directory -Path $Path
+            New-Item -ItemType Directory -Path $Destination
+            Set-Content -LiteralPath (Join-Path $Path 'changed[1].txt') -Value 'new'
+            Set-Content -LiteralPath (Join-Path $Destination 'changed[1].txt') -Value 'old'
+            Set-Content -LiteralPath (Join-Path $Path 'same[1].txt') -Value 'same'
+            Set-Content -LiteralPath (Join-Path $Destination 'same[1].txt') -Value 'same'
+        }
+
+        It 'Should return only the changed file' {
+            $Result = Compare-FileHash -LiteralPath $Path -Destination $Destination
+            $Result.Name | Should -Be 'changed[1].txt'
+        }
+        It 'Should accept a -LiteralPath containing [ ] characters' {
+            { Compare-FileHash -LiteralPath $Path -Destination $Destination } | Should -Not -Throw
+        }
+    }
 }

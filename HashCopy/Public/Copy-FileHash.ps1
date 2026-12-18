@@ -42,7 +42,10 @@ function Copy-FileHash {
             Indicates that this cmdlet performs a recursive copy.
 
         .PARAMETER Mirror
-            Use to remove files from the Destination path that are no longer in any of the Source paths.
+            Use to remove files from the Destination path that are no longer in any of the Source paths. When multiple Source paths
+            are given (as an array or via the pipeline) a Destination file is only removed if it does not correspond to a file in any
+            of them. Removal happens once all Source paths have been processed. Files matching -Exclude are never copied, but a
+            Destination file that corresponds to an excluded Source file is kept.
 
         .PARAMETER Force
             Indicates that this cmdlet will copy items that cannot otherwise be changed, such as copying over a read-only file or alias.
@@ -98,11 +101,19 @@ function Copy-FileHash {
                 Write-Warning "$Destination did not exist and has been created as a folder path."
             }
 
-            $Destination = Join-Path ((Resolve-Path -LiteralPath $Destination).Path) -ChildPath '/'
+            #ProviderPath (rather than Path) gives the underlying filesystem path even if a PSDrive was specified,
+            #so that it matches the form of the FullName paths returned by Get-ChildItem (relied upon by -Mirror).
+            $Destination = Join-Path ((Resolve-Path -LiteralPath $Destination).ProviderPath) -ChildPath '/'
         }
         catch {
             throw $_
         }
+
+        #For -Mirror, every destination path that corresponds to a source file is recorded here across all process
+        #block calls, so that removal can happen once in the end block with knowledge of every source path (including
+        #those supplied one at a time via the pipeline).
+        $PathComparer = if ($IsLinux) { [StringComparer]::Ordinal } else { [StringComparer]::OrdinalIgnoreCase }
+        $MirrorKeep = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList $PathComparer
     }
     process {
         #Path/LiteralPath are resolved here rather than in begin, since Mandatory pipeline-bound
@@ -119,49 +130,58 @@ function Copy-FileHash {
             throw $_
         }
 
-        if ($Mirror -and ($SourcePath -is [array])) {
-            throw 'Cannot use -Mirror with an array of Paths. Specify a single Source path only.'
-        }
+        #With -Mirror, an incomplete listing of the source (e.g. an access denied subfolder) would cause the
+        #corresponding destination files to be removed, so any enumeration error is made terminating.
+        $ListErrorAction = if ($Mirror) { 'Stop' } else { $ErrorActionPreference }
 
         foreach ($Source in $SourcePath) {
-            #Get-ChildItem's own -Exclude is filtered manually here rather than passed through, since combined
-            #with -LiteralPath it silently fails to filter anything on Windows PowerShell 5.1 (though it works
-            #correctly on PowerShell 7+) when -Recurse is not also specified.
-            $SourceFiles = (Get-ChildItem -LiteralPath $Source -Recurse:$Recurse -File |
-                    Where-Object { -not (Test-ExcludeMatch -Name $_.Name -Exclude $Exclude) }).FullName
+            $AllSourceFiles = Get-ChildItem -LiteralPath $Source -Recurse:$Recurse -File -ErrorAction $ListErrorAction
 
-            foreach ($SourceFile in $SourceFiles) {
-                $DestFile = Get-DestinationFilePath -File $SourceFile -Source $Source -Destination $Destination
-                $SourceHash = (Get-FileHash -LiteralPath $SourceFile -Algorithm $Algorithm).hash
+            foreach ($SourceFile in $AllSourceFiles) {
+                $DestFile = Get-DestinationFilePath -File $SourceFile.FullName -Source $Source -Destination $Destination
+
+                if ($Mirror) {
+                    [void]$MirrorKeep.Add([System.IO.Path]::GetFullPath($DestFile))
+                }
+
+                #Get-ChildItem's own -Exclude is filtered manually here rather than passed through, since combined
+                #with -LiteralPath it silently fails to filter anything on Windows PowerShell 5.1 (though it works
+                #correctly on PowerShell 7+) when -Recurse is not also specified.
+                if (Test-ExcludeMatch -Name $SourceFile.Name -Exclude $Exclude) {
+                    continue
+                }
+
+                $SourceHash = (Get-FileHash -LiteralPath $SourceFile.FullName -Algorithm $Algorithm).hash
 
                 if (Test-Path -LiteralPath $DestFile) {
                     $DestHash = (Get-FileHash -LiteralPath $DestFile -Algorithm $Algorithm).hash
                 }
                 else {
-                    #Using New-Item -Force creates an initial destination file along with any folders missing from its path.
-                    #We use (Get-Date).Ticks to give the file a random value so that it is copied even if the source file is
-                    #empty, so that if -PassThru has been used it is returned.
-                    if ($PSCmdlet.ShouldProcess($DestFile, 'New-Item')) {
-                        New-Item -Path $DestFile -Value (Get-Date).Ticks -Force -ItemType 'file' | Out-Null
-                    }
+                    #A $null destination hash never equals a real hash, so new files (including empty ones) are always
+                    #copied. Only the parent folder is created up front, so that a failed or declined copy does not leave
+                    #a placeholder file behind in the destination.
                     $DestHash = $null
+                    $DestDir = Split-Path -Parent $DestFile
+
+                    if (-not (Test-Path -LiteralPath $DestDir) -and $PSCmdlet.ShouldProcess($DestDir, 'New-Item')) {
+                        New-Item -Path $DestDir -ItemType Directory -Force | Out-Null
+                    }
                 }
 
-                if (($SourceHash -ne $DestHash) -and $PSCmdlet.ShouldProcess($SourceFile, 'Copy-Item')) {
-                    Copy-Item -LiteralPath $SourceFile -Destination $DestFile -Force:$Force -PassThru:$PassThru
+                if (($SourceHash -ne $DestHash) -and $PSCmdlet.ShouldProcess($SourceFile.FullName, 'Copy-Item')) {
+                    Copy-Item -LiteralPath $SourceFile.FullName -Destination $DestFile -Force:$Force -PassThru:$PassThru
                 }
             }
+        }
+    }
+    end {
+        if ($Mirror) {
+            $DestFiles = (Get-ChildItem -LiteralPath $Destination -Recurse:$Recurse -File -ErrorAction Stop).FullName
 
-            if ($Mirror) {
-                $DestFiles = (Get-ChildItem -LiteralPath $Destination -Recurse:$Recurse -File).FullName
-
-                foreach ($DestFile in $DestFiles) {
-                    $SourceFile = Get-DestinationFilePath -File $DestFile -Source $Destination -Destination $Source
-
-                    if (-not (Test-Path -LiteralPath $SourceFile)) {
-                        if ($PSCmdlet.ShouldProcess($DestFile, 'Remove-Item')) {
-                            Remove-Item -LiteralPath $DestFile
-                        }
+            foreach ($DestFile in $DestFiles) {
+                if (-not $MirrorKeep.Contains([System.IO.Path]::GetFullPath($DestFile))) {
+                    if ($PSCmdlet.ShouldProcess($DestFile, 'Remove-Item')) {
+                        Remove-Item -LiteralPath $DestFile
                     }
                 }
             }

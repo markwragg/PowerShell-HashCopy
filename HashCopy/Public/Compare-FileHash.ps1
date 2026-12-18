@@ -50,7 +50,7 @@ function Compare-FileHash {
         $Path,
 
         [Parameter(Mandatory, ValueFromPipelineByPropertyName, ParameterSetName = 'LiteralPath')]
-        [ValidateScript( {if (Test-Path $_) {$True} Else { Throw '-LiteralPath must be a valid path.'} })]
+        [ValidateScript( {if (Test-Path -LiteralPath $_) {$True} Else { Throw '-LiteralPath must be a valid path.'} })]
         [String[]]
         $LiteralPath,
 
@@ -71,11 +71,13 @@ function Compare-FileHash {
     )
     begin {
         try {
-            if (-Not (Test-Path $Destination)) {
+            #Everything below operates on already-resolved, concrete paths, so -LiteralPath is used
+            #throughout to prevent characters such as [ ] in those paths being misread as wildcards.
+            if (-Not (Test-Path -LiteralPath $Destination)) {
                 throw "$Destination does not exist"
             }
             else {
-                $Destination = Join-Path ((Resolve-Path -Path $Destination).Path) -ChildPath '/'
+                $Destination = Join-Path ((Resolve-Path -LiteralPath $Destination).ProviderPath) -ChildPath '/'
             }
         }
         catch {
@@ -106,10 +108,10 @@ function Compare-FileHash {
 
             foreach ($SourceFile in $SourceFiles) {
                 $DestFile = Get-DestinationFilePath -File $SourceFile -Source $Source -Destination $Destination
-                $SourceHash = (Get-FileHash $SourceFile -Algorithm $Algorithm).hash
+                $SourceHash = (Get-FileHash -LiteralPath $SourceFile -Algorithm $Algorithm).hash
 
-                if (Test-Path $DestFile) {
-                    $DestHash = (Get-FileHash $DestFile -Algorithm $Algorithm).hash
+                if (Test-Path -LiteralPath $DestFile) {
+                    $DestHash = (Get-FileHash -LiteralPath $DestFile -Algorithm $Algorithm).hash
                 }
                 else {
                     Write-Verbose "New file: $SourceFile"
@@ -117,7 +119,7 @@ function Compare-FileHash {
                 }
 
                 if ($SourceHash -ne $DestHash) {
-                    Get-ChildItem -Path $SourceFile
+                    Get-ChildItem -LiteralPath $SourceFile
                 }
             }
         }
