@@ -99,7 +99,7 @@ Hash
 functions are commonly used with digital signatures and for data integrity.
 The acceptable values for this parameter are:
 
-SHA1 | SHA256 | SHA384 | SHA512 | MACTripleDES | MD5 | RIPEMD160
+SHA1 | SHA256 | SHA384 | SHA512 | MD5
 
 If no value is specified, or if the parameter is omitted, the default value is SHA256.
 

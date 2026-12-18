@@ -27,7 +27,7 @@ function Compare-FileHash {
             hash function includes the property that it is not possible to find two distinct inputs that generate the same hash values. Hash
             functions are commonly used with digital signatures and for data integrity. The acceptable values for this parameter are:
 
-            SHA1 | SHA256 | SHA384 | SHA512 | MACTripleDES | MD5 | RIPEMD160
+            SHA1 | SHA256 | SHA384 | SHA512 | MD5
 
             If no value is specified, or if the parameter is omitted, the default value is SHA256.
 
@@ -59,7 +59,7 @@ function Compare-FileHash {
         [String]
         $Destination,
 
-        [ValidateSet('SHA1', 'SHA256', 'SHA384', 'SHA512', 'MACTripleDES', 'MD5', 'RIPEMD160')]
+        [ValidateSet('SHA1', 'SHA256', 'SHA384', 'SHA512', 'MD5')]
         [String]
         $Algorithm = 'SHA256',
 
@@ -87,39 +87,50 @@ function Compare-FileHash {
     process {
         #Path/LiteralPath are resolved here rather than in begin, since Mandatory pipeline-bound
         #parameters are not yet populated when begin runs.
-        try {
-            $SourcePath = if ($PSBoundParameters.ContainsKey('LiteralPath')) {
-                (Resolve-Path -LiteralPath $LiteralPath).Path
-            }
-            else {
-                (Resolve-Path -Path $Path).Path
-            }
-        }
-        catch {
-            throw $_
-        }
+        $IsLiteral = $PSBoundParameters.ContainsKey('LiteralPath')
+        $InputPaths = if ($IsLiteral) { $LiteralPath } else { $Path }
 
-        foreach ($Source in $SourcePath) {
-            #Get-ChildItem's own -Exclude is filtered manually here rather than passed through, since combined
-            #with -LiteralPath it silently fails to filter anything on Windows PowerShell 5.1 (though it works
-            #correctly on PowerShell 7+) when -Recurse is not also specified.
-            $SourceFiles = (Get-ChildItem -LiteralPath $Source -Recurse:$Recurse -File |
-                    Where-Object { -not (Test-ExcludeMatch -Name $_.Name -Exclude $Exclude) }).FullName
-
-            foreach ($SourceFile in $SourceFiles) {
-                $DestFile = Get-DestinationFilePath -File $SourceFile -Source $Source -Destination $Destination
-                $SourceHash = (Get-FileHash -LiteralPath $SourceFile -Algorithm $Algorithm).hash
-
-                if (Test-Path -LiteralPath $DestFile) {
-                    $DestHash = (Get-FileHash -LiteralPath $DestFile -Algorithm $Algorithm).hash
+        foreach ($InputPath in $InputPaths) {
+            try {
+                $SourcePath = if ($IsLiteral) {
+                    (Resolve-Path -LiteralPath $InputPath).ProviderPath
                 }
                 else {
-                    Write-Verbose "New file: $SourceFile"
-                    $DestHash = $null
+                    (Resolve-Path -Path $InputPath).ProviderPath
                 }
 
-                if ($SourceHash -ne $DestHash) {
-                    Get-ChildItem -LiteralPath $SourceFile
+                #For a -Path containing wildcards, file paths are made relative to the folder before the first wildcard
+                #rather than to each matched item, so that subfolder structure is preserved rather than flattened.
+                $WildcardRoot = if (-not $IsLiteral) { Get-WildcardRoot -Path $InputPath }
+            }
+            catch {
+                throw $_
+            }
+
+            foreach ($Source in $SourcePath) {
+                $Root = if ($WildcardRoot) { $WildcardRoot } else { $Source }
+
+                #Get-ChildItem's own -Exclude is filtered manually here rather than passed through, since combined
+                #with -LiteralPath it silently fails to filter anything on Windows PowerShell 5.1 (though it works
+                #correctly on PowerShell 7+) when -Recurse is not also specified.
+                $SourceFiles = (Get-ChildItem -LiteralPath $Source -Recurse:$Recurse -File |
+                        Where-Object { -not (Test-ExcludeMatch -Name $_.Name -Exclude $Exclude) }).FullName
+
+                foreach ($SourceFile in $SourceFiles) {
+                    $DestFile = Get-DestinationFilePath -File $SourceFile -Source $Root -Destination $Destination
+                    $SourceHash = (Get-FileHash -LiteralPath $SourceFile -Algorithm $Algorithm).hash
+
+                    if (Test-Path -LiteralPath $DestFile) {
+                        $DestHash = (Get-FileHash -LiteralPath $DestFile -Algorithm $Algorithm).hash
+                    }
+                    else {
+                        Write-Verbose "New file: $SourceFile"
+                        $DestHash = $null
+                    }
+
+                    if ($SourceHash -ne $DestHash) {
+                        Get-ChildItem -LiteralPath $SourceFile
+                    }
                 }
             }
         }

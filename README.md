@@ -87,7 +87,7 @@ You can specify the algorithm that `Get-FileHash` uses to create the Hash by usi
 ```powershell
 Copy-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files -Algorithm MD5
 ```
-Valid `-Algorithm` values are: SHA1 | SHA256 | SHA384 | SHA512 | MACTripleDES | MD5 | RIPEMD160.
+Valid `-Algorithm` values are: SHA1 | SHA256 | SHA384 | SHA512 | MD5.
 
 ### Compare-FileHash
 

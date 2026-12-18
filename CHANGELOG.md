@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+* [Breaking] `MACTripleDES` and `RIPEMD160` are no longer accepted by `-Algorithm`. `MACTripleDES` never worked with this module, because `Get-FileHash` uses a random key for it each time, so every file always appeared changed. `RIPEMD160` is not supported by `Get-FileHash` on PowerShell 7+. Use `SHA1`, `SHA256` (the default), `SHA384`, `SHA512` or `MD5`.
+* [Fix] A `-Path` containing wildcards (e.g. `C:\Files\*` or `C:\Files\*\logs`) now preserves the folder structure beneath the wildcard in the destination, consistent with `Copy-Item`. Previously each matched item was treated as its own root, so subfolders were flattened into the destination and same-named files from different folders could overwrite each other. This applies to both `Copy-FileHash` and `Compare-FileHash`.
 * [Fix] `Copy-FileHash -Mirror` no longer deletes every destination file (including the one it has just copied) when `-Path` is a single file.
 * [Fix] `Copy-FileHash -Mirror` no longer deletes files copied from earlier sources when multiple source paths are piped in. Removal now happens once, after all sources have been processed, and only for destination files that correspond to no file in any source. As a result `-Mirror` now also accepts an array of source paths, rather than throwing.
 * [Fix] `Copy-FileHash -Mirror` now stops with an error, rather than removing destination files, if the source cannot be fully listed (e.g. an access denied subfolder).

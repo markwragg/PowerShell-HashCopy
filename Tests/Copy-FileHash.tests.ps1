@@ -6,6 +6,7 @@ Describe "Copy-FileHash PS$PSVersion" {
         . $PSScriptRoot/../HashCopy/Public/Copy-FileHash.ps1
         . $PSScriptRoot/../HashCopy/Private/Get-DestinationFilePath.ps1
         . $PSScriptRoot/../HashCopy/Private/Test-ExcludeMatch.ps1
+        . $PSScriptRoot/../HashCopy/Private/Get-WildcardRoot.ps1
     }
 
     $CopyParams1 = @{
@@ -538,6 +539,60 @@ Describe "Copy-FileHash PS$PSVersion" {
 
         It 'Should not create the destination subfolder' {
             (Join-Path $Destination '/Subdir') | Should -Not -Exist
+        }
+    }
+
+    Context 'Copy-FileHash with a wildcard -Path' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/WildcardSource'
+
+            New-Item (Join-Path $Path '/top.txt') -Value 'top' -Force
+            New-Item (Join-Path $Path '/top.log') -Value 'log' -Force
+            New-Item (Join-Path $Path '/Sub/x.txt') -Value 'x' -Force
+            New-Item (Join-Path $Path '/A/logs/same.txt') -Value 'a' -Force
+            New-Item (Join-Path $Path '/B/logs/same.txt') -Value 'b' -Force
+        }
+
+        It 'Should preserve subfolder structure beneath a trailing wildcard with -Recurse' {
+            $Destination = Join-Path $TestDrive '/WildcardDest1'
+            Copy-FileHash -Path (Join-Path $Path '*') -Destination $Destination -Recurse -WarningAction SilentlyContinue
+
+            (Join-Path $Destination '/top.txt') | Should -Exist
+            (Join-Path $Destination '/Sub/x.txt') | Should -Exist
+            (Join-Path $Destination '/x.txt') | Should -Not -Exist
+        }
+        It 'Should keep same-named files from different matched folders apart when the wildcard is mid-path' {
+            $Destination = Join-Path $TestDrive '/WildcardDest2'
+            Copy-FileHash -Path (Join-Path $Path '*/logs') -Destination $Destination -WarningAction SilentlyContinue
+
+            (Join-Path $Destination '/A/logs/same.txt') | Should -FileContentMatchExactly 'a'
+            (Join-Path $Destination '/B/logs/same.txt') | Should -FileContentMatchExactly 'b'
+            (Join-Path $Destination '/same.txt') | Should -Not -Exist
+        }
+        It 'Should copy only the matching files to the root of the destination for a file wildcard' {
+            $Destination = Join-Path $TestDrive '/WildcardDest3'
+            Copy-FileHash -Path (Join-Path $Path '*.txt') -Destination $Destination -WarningAction SilentlyContinue
+
+            (Get-ChildItem $Destination -Recurse -File).Name | Should -Be 'top.txt'
+        }
+        It 'Should not remove files copied into subfolders when used with -Mirror' {
+            $Destination = Join-Path $TestDrive '/WildcardDest4'
+            New-Item (Join-Path $Destination '/stray.txt') -Value 'stray' -Force
+
+            Copy-FileHash -Path (Join-Path $Path '*') -Destination $Destination -Recurse -Mirror
+
+            (Join-Path $Destination '/Sub/x.txt') | Should -Exist
+            (Join-Path $Destination '/A/logs/same.txt') | Should -Exist
+            (Join-Path $Destination '/stray.txt') | Should -Not -Exist
+        }
+    }
+
+    Context 'Copy-FileHash -Algorithm with an algorithm that is no longer supported' {
+
+        It 'Should reject <_>' -ForEach 'MACTripleDES', 'RIPEMD160' {
+            { Copy-FileHash -Path $TestDrive -Destination $TestDrive -Algorithm $_ } |
+                Should -Throw "Cannot validate argument on parameter 'Algorithm'*"
         }
     }
 }
