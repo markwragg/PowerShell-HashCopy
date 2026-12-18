@@ -1,6 +1,6 @@
 # PowerShell-HashCopy
 
-[<img src="hashcopy-logo.png" align="right" width="100">](https://www.powershellgallery.com/packages/HashCopys)
+[<img src="hashcopy-logo.png" align="right" width="100">](https://www.powershellgallery.com/packages/HashCopy)
 
 [![Build Status](https://github.com/markwragg/PowerShell-HashCopy/actions/workflows/build.yml/badge.svg)](https://github.com/markwragg/PowerShell-HashCopy/actions/workflows/build.yml)
 ![coverage](https://img.shields.io/badge/coverage-96%25-brightgreen.svg)
@@ -44,7 +44,9 @@ You can use the `Copy-FileHash` cmdlet to sync a single path by providing it wit
 ```powershell
 Copy-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files
 ```
-This will compute the hash for all files in each directory (and all sub-directories, due to `-Recurse`) via the `Get-FileHash` cmdlet and then will copy any changed and new files from the source path to the destination path.
+This compares each file in the source directory with the file of the same name in the destination directory, and copies any that are new or changed from the source path to the destination path.
+
+A file is new if it doesn't exist in the destination. A file has changed if the two copies are different sizes or, when they are the same size, if their hashes (computed via the `Get-FileHash` cmdlet) differ. Files are only hashed when they are the same size, which saves a lot of time for large files that have changed.
 
 As this module is cross-platform, the same cmdlet works identically on Linux or macOS using native paths:
 
@@ -64,10 +66,42 @@ You can specify a `-LiteralPath` instead of a Path if you want to avoid wildcard
 Copy-FileHash -LiteralPath C:\Some\Files -Destination D:\Some\Other\Files -Recurse
 ```
 
+With `-Path` you can use wildcards to copy only some files or folders. The folder structure below the wildcard is kept in the destination, as with `Copy-Item`. For example, this copies `C:\Some\Files\App1\logs\today.log` to `D:\Logs\App1\logs\today.log`:
+
+```powershell
+Copy-FileHash -Path C:\Some\Files\*\logs -Destination D:\Logs -Recurse
+```
+
+You can copy from more than one source path into the same destination, either as an array or via the pipeline:
+
+```powershell
+Copy-FileHash -Path C:\Some\Files, C:\Some\More\Files -Destination D:\Some\Other\Files -Recurse
+
+'C:\Some\Files', 'C:\Some\More\Files' | Copy-FileHash -Destination D:\Some\Other\Files -Recurse
+```
+
+You can skip files by name with `-Exclude`, which accepts one or more wildcard patterns:
+
+```powershell
+Copy-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files -Recurse -Exclude '*.tmp', 'thumbs.db'
+```
+
 You can remove files from the Destination path that are not in the Source path by adding `-Mirror`:
 
 ```powershell
 Copy-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files -Mirror
+```
+
+With more than one source path, a destination file is only removed if it isn't in any of them. Files matching `-Exclude` are not copied, but a destination file that matches an excluded source file is kept. If a source path can't be fully listed (for example, a subfolder you don't have access to), `-Mirror` stops with an error rather than removing the destination files it couldn't see.
+
+With `-Recurse`, `-Mirror` also removes any folders from the Destination path that are left empty and are not in the Source path.
+
+As `-Mirror` deletes files, it's a good idea to check what it would do first, either by adding `-WhatIf` or with `Compare-FileHash -Mirror` (see below). Note that `-WhatIf` won't list folders that would only become empty once files are removed, as no files are actually removed.
+
+You can check that each file was copied correctly by adding `-Verify`, which compares the hash of each copied file with the source file and reports any that don't match as an error:
+
+```powershell
+Copy-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files -Recurse -Verify
 ```
 
 You can have the destination file objects returned by adding `-PassThru`:
@@ -88,6 +122,10 @@ You can specify the algorithm that `Get-FileHash` uses to create the Hash by usi
 Copy-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files -Algorithm MD5
 ```
 Valid `-Algorithm` values are: SHA1 | SHA256 | SHA384 | SHA512 | MD5.
+
+The Destination path can't be the same as a Source folder or, with `-Recurse`, inside one, as that would copy the Destination into itself.
+
+While it runs, `Copy-FileHash` shows a progress bar with the number of files processed and the file currently being compared. You can hide it by setting `$ProgressPreference = 'SilentlyContinue'`.
 
 ### Compare-FileHash
 
@@ -116,11 +154,19 @@ Compare-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files -Recurse
 
 As with `Copy-FileHash` you can use `-LiteralPath` instead of `-Path` to have paths interpreted literally.
 
-Use `-Mirror` to also return the files that `Copy-FileHash -Mirror` would remove from the destination (with a `Status` of `Removed`), and `-IncludeEqual` to also return files that are unchanged:
+Use `-Mirror` to also return the files that `Copy-FileHash -Mirror` would remove from the destination (with a `Status` of `Removed`). Folders that `Copy-FileHash -Mirror -Recurse` would remove aren't listed, as the results are files only:
 
 ```powershell
 Compare-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files -Recurse -Mirror
 ```
+
+Use `-IncludeEqual` to also return files that are unchanged (with a `Status` of `Unchanged`):
+
+```powershell
+Compare-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files -Recurse -IncludeEqual
+```
+
+`Compare-FileHash` accepts the same `-Path` wildcards, multiple source paths, `-Exclude` and `-Algorithm` as `Copy-FileHash`, refuses the same Destination paths, and shows the same progress bar.
 
 The same cmdlets work on Linux or macOS, for example comparing two directories on macOS:
 

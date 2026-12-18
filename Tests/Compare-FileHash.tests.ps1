@@ -8,6 +8,8 @@ Describe "Compare-FileHash PS$PSVersion" {
         . $PSScriptRoot/../HashCopy/Private/Test-ExcludeMatch.ps1
         . $PSScriptRoot/../HashCopy/Private/Get-WildcardRoot.ps1
         . $PSScriptRoot/../HashCopy/Private/Get-FileChangeStatus.ps1
+        . $PSScriptRoot/../HashCopy/Private/Assert-DestinationNotInSource.ps1
+        . $PSScriptRoot/../HashCopy/Private/Write-FileProgress.ps1
     }
 
     $CopyParams1 = @{
@@ -364,7 +366,7 @@ Describe "Compare-FileHash PS$PSVersion" {
             ($Result.Name | Sort-Object) | Should -Be @('newfile.txt', 'resized.txt')
         }
         It 'Should not hash either file' {
-            Should -Invoke Get-FileHash -Times 0 -Exactly
+            Should -Invoke Get-FileHash -Times 0 -Exactly -Scope Context
         }
     }
 
@@ -575,6 +577,43 @@ Describe "Compare-FileHash PS$PSVersion" {
         }
         It 'Should still be possible to display the result as a standard file listing' {
             ($Result | Format-Table -View children | Out-String -Width 200) | Should -Match 'LastWriteTime'
+        }
+    }
+
+    Context 'Compare-FileHash progress' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/ProgressSource'
+            $Destination = Join-Path $TestDrive '/ProgressDest'
+            New-Item (Join-Path $Path '/a.txt') -Value 'a' -Force
+            New-Item -ItemType Directory $Destination -Force
+
+            Mock Write-Progress {}
+
+            Compare-FileHash -Path $Path -Destination $Destination | Out-Null
+        }
+
+        It 'Should write progress for the files being processed' {
+            Should -Invoke Write-Progress -Scope Context -ParameterFilter { $Activity -eq 'Compare-FileHash' -and $Status -like 'File 1 of 1 in *' }
+        }
+        It 'Should complete the progress bar at the end' {
+            Should -Invoke Write-Progress -Scope Context -Times 1 -Exactly -ParameterFilter { $Activity -eq 'Compare-FileHash' -and $Completed }
+        }
+    }
+
+    Context 'Compare-FileHash with a destination inside the source' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/GuardSource'
+            New-Item (Join-Path $Path '/file.txt') -Value 'content' -Force
+            New-Item -ItemType Directory (Join-Path $Path '/Backup') -Force
+        }
+
+        It 'Should throw with -Recurse, as Copy-FileHash does' {
+            { Compare-FileHash -Path $Path -Destination (Join-Path $Path 'Backup') -Recurse } | Should -Throw '*is inside the source*'
+        }
+        It 'Should throw when the destination is the source' {
+            { Compare-FileHash -Path $Path -Destination $Path } | Should -Throw '*is the same folder as the source*'
         }
     }
 }

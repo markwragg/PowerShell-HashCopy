@@ -18,6 +18,9 @@ function Compare-FileHash {
             To avoid unnecessary hashing, a file is only hashed when its destination file exists and is the same size. A source file whose
             destination file does not exist is new, and one whose destination file is a different size has changed, without either being hashed.
 
+            The Destination folder cannot be the same as a Source folder or, when -Recurse is used, inside one, as this would copy
+            the Destination into itself.
+
             Each result is a System.IO.FileInfo object for the source file (or, for a Removed file, the destination file), so it can be
             used in the same way as the output of Get-ChildItem, for example piped to Copy-Item. Each also has the following properties
             added, of which Status, Reason and RelativePath are displayed by default:
@@ -58,7 +61,8 @@ function Compare-FileHash {
         .PARAMETER Mirror
             Also returns a result with a Status of Removed for each file in the Destination path that does not correspond to a file in
             any of the Source paths: the files that Copy-FileHash -Mirror would remove. As with Copy-FileHash -Mirror, a Destination file
-            that corresponds to an excluded Source file is not returned.
+            that corresponds to an excluded Source file is not returned. Folders that Copy-FileHash -Mirror -Recurse
+            would remove are not returned, as results are files only.
 
         .PARAMETER IncludeEqual
             Also returns a result with a Status of Unchanged for each source file whose destination file is identical.
@@ -134,6 +138,8 @@ function Compare-FileHash {
         $PathComparer = if ($IsLinux) { [StringComparer]::Ordinal } else { [StringComparer]::OrdinalIgnoreCase }
         $MirrorKeep = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList $PathComparer
 
+        $ProgressStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+
         #Results are the FileInfo objects themselves (rather than new objects) so that output remains compatible with
         #Get-ChildItem's, with the comparison details added as properties. The HashCopy.FileComparison type name is
         #inserted so that the table view in HashCopy.Format.ps1xml (Status, Reason, RelativePath) is used for display.
@@ -196,9 +202,16 @@ function Compare-FileHash {
             foreach ($Source in $SourcePath) {
                 $Root = if ($WildcardRoot) { $WildcardRoot } else { $Source }
 
-                $AllSourceFiles = Get-ChildItem -LiteralPath $Source -Recurse:$Recurse -File -ErrorAction $ListErrorAction
+                #The same check as Copy-FileHash makes, so that Compare-FileHash still previews it exactly.
+                Assert-DestinationNotInSource -Source $Source -Destination $Destination -Recurse:$Recurse
 
-                foreach ($SourceFile in $AllSourceFiles) {
+                $AllSourceFiles = @(Get-ChildItem -LiteralPath $Source -Recurse:$Recurse -File -ErrorAction $ListErrorAction)
+
+                for ($Index = 0; $Index -lt $AllSourceFiles.Count; $Index++) {
+                    $SourceFile = $AllSourceFiles[$Index]
+
+                    Write-FileProgress -Activity 'Compare-FileHash' -Source $Source -Index $Index -Count $AllSourceFiles.Count -File $SourceFile.FullName -Stopwatch $ProgressStopwatch
+
                     #GetFullPath normalizes any doubled separators, so that DestinationPath and RelativePath are clean.
                     $DestFile = [System.IO.Path]::GetFullPath(
                         (Get-DestinationFilePath -File $SourceFile.FullName -Source $Root -Destination $Destination)
@@ -237,6 +250,8 @@ function Compare-FileHash {
         }
     }
     end {
+        Write-Progress -Id 1 -Activity 'Compare-FileHash' -Completed
+
         if ($Mirror) {
             $DestFiles = Get-ChildItem -LiteralPath $Destination -Recurse:$Recurse -File -ErrorAction Stop
 
