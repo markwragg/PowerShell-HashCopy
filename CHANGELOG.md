@@ -1,5 +1,12 @@
 # Change Log
 
+## [Unreleased]
+
+* [Feature] `Copy-FileHash` has a new `-Verify` switch. After each file is copied, the copied file is hashed and compared with the source file, and a mismatch is reported as a non-terminating `VerificationFailed` error. The source hash is reused if the files were already hashed for the comparison.
+* [Feature] `Copy-FileHash -Mirror -Recurse` now also removes folders from the destination that are empty once files have been removed and that are not in any source. The destination folder itself is never removed.
+* [Feature] `Copy-FileHash` and `Compare-FileHash` now show a progress bar while processing files.
+* [Fix] `Copy-FileHash` and `Compare-FileHash` now refuse a destination that is the same as a source folder, or inside one being searched with `-Recurse`. Previously each run copied the destination into itself, nesting one level deeper every time.
+
 ## [1.3.0] - 2026-12-18
 
 * [Feature] The file objects returned by `Compare-FileHash` now have properties saying why each file was returned: a `Status` (`New`, `Changed`, `Removed` or `Unchanged`), a `Reason` (`NotInDestination`, `SizeDiffers`, `HashDiffers` or `NotInSource`), `RelativePath`, `SourcePath`, `DestinationPath`, and `SourceHash` / `DestinationHash` when the files were hashed. They are still the same file objects as before, so existing scripts are unaffected, but they now display as a table of `Status`, `Reason` and `RelativePath` by default. Use `Format-Table -View children` for the previous file listing display.

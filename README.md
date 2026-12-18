@@ -70,6 +70,14 @@ You can remove files from the Destination path that are not in the Source path b
 Copy-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files -Mirror
 ```
 
+With `-Recurse`, `-Mirror` also removes any folders from the Destination path that are left empty and are not in the Source path.
+
+You can check that each file was copied correctly by adding `-Verify`, which compares the hash of each copied file with the source file and reports any that don't match as an error:
+
+```powershell
+Copy-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files -Recurse -Verify
+```
+
 You can have the destination file objects returned by adding `-PassThru`:
 
 ```powershell
@@ -88,6 +96,8 @@ You can specify the algorithm that `Get-FileHash` uses to create the Hash by usi
 Copy-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files -Algorithm MD5
 ```
 Valid `-Algorithm` values are: SHA1 | SHA256 | SHA384 | SHA512 | MD5.
+
+The Destination path can't be the same as a Source folder or, with `-Recurse`, inside one, as that would copy the Destination into itself.
 
 ### Compare-FileHash
 

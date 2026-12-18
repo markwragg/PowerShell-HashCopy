@@ -8,6 +8,8 @@ Describe "Copy-FileHash PS$PSVersion" {
         . $PSScriptRoot/../HashCopy/Private/Test-ExcludeMatch.ps1
         . $PSScriptRoot/../HashCopy/Private/Get-WildcardRoot.ps1
         . $PSScriptRoot/../HashCopy/Private/Get-FileChangeStatus.ps1
+        . $PSScriptRoot/../HashCopy/Private/Assert-DestinationNotInSource.ps1
+        . $PSScriptRoot/../HashCopy/Private/Write-FileProgress.ps1
     }
 
     $CopyParams1 = @{
@@ -623,7 +625,230 @@ Describe "Copy-FileHash PS$PSVersion" {
             (Join-Path $Destination '/resized.txt') | Should -FileContentMatchExactly 'longer content'
         }
         It 'Should not hash either file' {
+            Should -Invoke Get-FileHash -Times 0 -Exactly -Scope Context
+        }
+    }
+
+    Context 'Copy-FileHash -Verify' {
+
+        BeforeAll {
+            $RealGetFileHash = Get-Command -Name Get-FileHash -CommandType Cmdlet, Function
+        }
+
+        BeforeEach {
+            #Calls through to the real Get-FileHash, so that results are genuine while calls can still be counted. The real
+            #command is captured first because Pester also intercepts the module-qualified name, so calling
+            #Microsoft.PowerShell.Utility\Get-FileHash from within the mock would recurse into the mock.
+            Mock Get-FileHash { & $RealGetFileHash @PesterBoundParameters }
+        }
+
+        It 'Should copy and verify a new file without error, hashing each file once' {
+            $Path = Join-Path $TestDrive '/VerifyNewSource'
+            $Destination = Join-Path $TestDrive '/VerifyNewDest'
+            New-Item (Join-Path $Path '/new.txt') -Value 'new' -Force
+            New-Item -ItemType Directory $Destination -Force
+
+            $Verbose = Copy-FileHash -Path $Path -Destination $Destination -Verify -ErrorVariable VerifyErrors -Verbose 4>&1
+
+            $VerifyErrors | Should -BeNullOrEmpty
+            ($Verbose | Where-Object { $_ -is [System.Management.Automation.VerboseRecord] }).Message | Should -Contain "Verified: $(Join-Path $Destination 'new.txt')"
+            Should -Invoke Get-FileHash -Times 2 -Exactly
+        }
+
+        It 'Should reuse the source hash when the files were already hashed, hashing only the copy again' {
+            $Path = Join-Path $TestDrive '/VerifyReuseSource'
+            $Destination = Join-Path $TestDrive '/VerifyReuseDest'
+            New-Item (Join-Path $Path '/samesize.txt') -Value 'newcontent' -Force
+            New-Item (Join-Path $Destination '/samesize.txt') -Value 'oldcontent' -Force
+
+            Copy-FileHash -Path $Path -Destination $Destination -Verify -ErrorVariable VerifyErrors
+
+            $VerifyErrors | Should -BeNullOrEmpty
+            (Join-Path $Destination '/samesize.txt') | Should -FileContentMatchExactly 'newcontent'
+            #Two to compare the files before copying, and one for the copied file.
+            Should -Invoke Get-FileHash -Times 3 -Exactly
+        }
+
+        It 'Should write a VerificationFailed error, and continue, when the copied file does not match' {
+            $Path = Join-Path $TestDrive '/VerifyFailSource'
+            $Destination = Join-Path $TestDrive '/VerifyFailDest'
+            New-Item (Join-Path $Path '/bad.txt') -Value 'content' -Force
+            New-Item (Join-Path $Path '/good.txt') -Value 'content' -Force
+            New-Item -ItemType Directory $Destination -Force
+
+            #Simulates a copy that corrupts bad.txt. The real Copy-Item is captured first, for the same reason as Get-FileHash.
+            $RealCopyItem = Get-Command -Name Copy-Item -CommandType Cmdlet
+            Mock Copy-Item {
+                if ($LiteralPath -like '*bad.txt') { Set-Content -LiteralPath $Destination -Value 'corrupted' }
+                else { & $RealCopyItem -LiteralPath $LiteralPath -Destination $Destination }
+            }
+
+            Copy-FileHash -Path $Path -Destination $Destination -Verify -ErrorVariable VerifyErrors -ErrorAction SilentlyContinue
+
+            $VerifyErrors.Count | Should -Be 1
+            $VerifyErrors[0].FullyQualifiedErrorId | Should -BeLike 'VerificationFailed*'
+            $VerifyErrors[0].TargetObject | Should -Be (Join-Path $Destination 'bad.txt')
+            (Join-Path $Destination '/good.txt') | Should -Exist
+        }
+
+        It 'Should not verify without -Verify' {
+            $Path = Join-Path $TestDrive '/NoVerifySource'
+            $Destination = Join-Path $TestDrive '/NoVerifyDest'
+            New-Item (Join-Path $Path '/new.txt') -Value 'new' -Force
+            New-Item -ItemType Directory $Destination -Force
+
+            Copy-FileHash -Path $Path -Destination $Destination
+
             Should -Invoke Get-FileHash -Times 0 -Exactly
+        }
+
+        It 'Should not verify with -WhatIf' {
+            $Path = Join-Path $TestDrive '/VerifyWhatIfSource'
+            $Destination = Join-Path $TestDrive '/VerifyWhatIfDest'
+            New-Item (Join-Path $Path '/new.txt') -Value 'new' -Force
+            New-Item -ItemType Directory $Destination -Force
+
+            { Copy-FileHash -Path $Path -Destination $Destination -Verify -WhatIf -ErrorAction Stop } | Should -Not -Throw
+            Should -Invoke Get-FileHash -Times 0 -Exactly
+        }
+    }
+
+    Context 'Copy-FileHash progress' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/ProgressSource'
+            $Destination = Join-Path $TestDrive '/ProgressDest'
+            New-Item (Join-Path $Path '/a.txt') -Value 'a' -Force
+            New-Item (Join-Path $Path '/b.txt') -Value 'b' -Force
+
+            Mock Write-Progress {}
+
+            Copy-FileHash -Path $Path -Destination $Destination -WarningAction SilentlyContinue
+        }
+
+        It 'Should write progress for the files being processed' {
+            Should -Invoke Write-Progress -Scope Context -ParameterFilter { $Activity -eq 'Copy-FileHash' -and $Status -like 'File 1 of 2 in *' }
+        }
+        It 'Should complete the progress bar at the end' {
+            Should -Invoke Write-Progress -Scope Context -Times 1 -Exactly -ParameterFilter { $Activity -eq 'Copy-FileHash' -and $Completed }
+        }
+    }
+
+    Context 'Copy-FileHash -Mirror -Recurse removes empty folders' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/MirrorFoldersSource'
+            $Destination = Join-Path $TestDrive '/MirrorFoldersDest'
+
+            New-Item (Join-Path $Path '/Kept/file.txt') -Value 'kept' -Force
+            New-Item -ItemType Directory (Join-Path $Path '/EmptyInSource') -Force
+
+            New-Item (Join-Path $Destination '/Old/Deeper/stray.txt') -Value 'stray' -Force
+            New-Item -ItemType Directory (Join-Path $Destination '/AlreadyEmpty') -Force
+            New-Item -ItemType Directory (Join-Path $Destination '/EmptyInSource') -Force
+            $Hidden = New-Item (Join-Path $Destination '/HasHidden/hidden.txt') -Value 'hidden' -Force
+            $Hidden.Attributes = $Hidden.Attributes -bor [System.IO.FileAttributes]::Hidden
+
+            Copy-FileHash -Path $Path -Destination $Destination -Recurse -Mirror
+        }
+
+        It 'Should remove a folder emptied by removing files, and its emptied parent' {
+            (Join-Path $Destination '/Old/Deeper') | Should -Not -Exist
+            (Join-Path $Destination '/Old') | Should -Not -Exist
+        }
+        It 'Should remove an already empty folder that is not in the source' {
+            (Join-Path $Destination '/AlreadyEmpty') | Should -Not -Exist
+        }
+        It 'Should keep an empty folder that is also in the source' {
+            (Join-Path $Destination '/EmptyInSource') | Should -Exist
+        }
+        It 'Should keep a folder with copied files' {
+            (Join-Path $Destination '/Kept/file.txt') | Should -Exist
+        }
+        It 'Should keep a folder that contains only hidden files' -Skip:($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) {
+            (Join-Path $Destination '/HasHidden') | Should -Exist
+        }
+        It 'Should never remove the destination folder itself' {
+            $EmptySource = Join-Path $TestDrive '/MirrorFoldersEmptySource'
+            New-Item -ItemType Directory $EmptySource -Force
+
+            Copy-FileHash -Path $EmptySource -Destination $Destination -Recurse -Mirror
+
+            $Destination | Should -Exist
+        }
+    }
+
+    Context 'Copy-FileHash -Mirror -Recurse with a wildcard -Path matching a folder with one subfolder' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/MirrorWildcardFolderSource'
+            $Destination = Join-Path $TestDrive '/MirrorWildcardFolderDest'
+
+            #Matched is matched by the wildcard and has exactly one (empty) subfolder, Only.
+            New-Item -ItemType Directory (Join-Path $Path '/Matched/Only') -Force
+            New-Item -ItemType Directory (Join-Path $Destination '/Matched') -Force
+
+            Copy-FileHash -Path (Join-Path $Path '*') -Destination $Destination -Recurse -Mirror
+        }
+
+        It 'Should keep an empty destination folder that corresponds to the folder matched by the wildcard' {
+            (Join-Path $Destination '/Matched') | Should -Exist
+        }
+    }
+
+    Context 'Copy-FileHash -Mirror without -Recurse does not remove folders' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/MirrorNoRecurseSource'
+            $Destination = Join-Path $TestDrive '/MirrorNoRecurseDest'
+            New-Item -ItemType Directory $Path -Force
+            New-Item -ItemType Directory (Join-Path $Destination '/EmptyFolder') -Force
+
+            Copy-FileHash -Path $Path -Destination $Destination -Mirror
+        }
+
+        It 'Should leave an empty destination folder in place' {
+            (Join-Path $Destination '/EmptyFolder') | Should -Exist
+        }
+    }
+
+    Context 'Copy-FileHash -Mirror -Recurse with -WhatIf' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/MirrorWhatIfSource'
+            $Destination = Join-Path $TestDrive '/MirrorWhatIfDest'
+            New-Item -ItemType Directory $Path -Force
+            New-Item -ItemType Directory (Join-Path $Destination '/EmptyFolder') -Force
+
+            Copy-FileHash -Path $Path -Destination $Destination -Recurse -Mirror -WhatIf
+        }
+
+        It 'Should not remove folders' {
+            (Join-Path $Destination '/EmptyFolder') | Should -Exist
+        }
+    }
+
+    Context 'Copy-FileHash with a destination inside the source' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/GuardSource'
+            New-Item (Join-Path $Path '/file.txt') -Value 'content' -Force
+            New-Item -ItemType Directory (Join-Path $Path '/Backup') -Force
+        }
+
+        It 'Should throw with -Recurse, without copying anything' {
+            { Copy-FileHash -Path $Path -Destination (Join-Path $Path 'Backup') -Recurse } | Should -Throw '*is inside the source*'
+            (Join-Path $Path '/Backup/file.txt') | Should -Not -Exist
+        }
+        It 'Should throw when the destination is the source' {
+            { Copy-FileHash -Path $Path -Destination $Path } | Should -Throw '*is the same folder as the source*'
+        }
+        It 'Should throw when a wildcard -Path matches the destination folder, even without -Recurse' {
+            { Copy-FileHash -Path (Join-Path $Path '*') -Destination (Join-Path $Path 'Backup') } | Should -Throw '*is the same folder as the source*'
+        }
+        It 'Should allow it without -Recurse, as the destination is then not searched' {
+            Copy-FileHash -Path $Path -Destination (Join-Path $Path 'Backup')
+            (Join-Path $Path '/Backup/file.txt') | Should -Exist
         }
     }
 }

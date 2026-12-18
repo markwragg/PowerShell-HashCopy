@@ -15,6 +15,9 @@ function Copy-FileHash {
             To avoid unnecessary hashing, a file is only hashed when its destination file exists and is the same size. A source file whose
             destination file does not exist is new, and one whose destination file is a different size has changed, without either being hashed.
 
+            The Destination folder cannot be the same as a Source folder or, when -Recurse is used, inside one, as this would copy
+            the Destination into itself.
+
         .PARAMETER Path
             The path to the source file/s or folder/s to copy any new or changed files from.
 
@@ -49,6 +52,13 @@ function Copy-FileHash {
             are given (as an array or via the pipeline) a Destination file is only removed if it does not correspond to a file in any
             of them. Removal happens once all Source paths have been processed. Files matching -Exclude are never copied, but a
             Destination file that corresponds to an excluded Source file is kept.
+
+            When used with -Recurse, any folder in the Destination path that is empty once files have been removed, and that does
+            not correspond to a folder in any of the Source paths, is also removed. The Destination folder itself is never removed.
+
+        .PARAMETER Verify
+            After each file is copied, computes the hash of the copied file and checks that it matches the source file. A mismatch
+            is reported as a non-terminating error and the copied file is left in place.
 
         .PARAMETER Force
             Indicates that this cmdlet will copy items that cannot otherwise be changed, such as copying over a read-only file or alias.
@@ -93,6 +103,9 @@ function Copy-FileHash {
         $Mirror,
 
         [switch]
+        $Verify,
+
+        [switch]
         $Force
     )
     begin {
@@ -117,6 +130,12 @@ function Copy-FileHash {
         #those supplied one at a time via the pipeline).
         $PathComparer = if ($IsLinux) { [StringComparer]::Ordinal } else { [StringComparer]::OrdinalIgnoreCase }
         $MirrorKeep = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList $PathComparer
+
+        #For -Mirror -Recurse, the destination paths that correspond to source folders, so that only empty destination
+        #folders with no corresponding source folder are removed.
+        $MirrorKeepFolders = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList $PathComparer
+
+        $ProgressStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     }
     process {
         #With -Mirror, an incomplete listing of the source (e.g. an access denied subfolder) would cause the
@@ -148,13 +167,38 @@ function Copy-FileHash {
             foreach ($Source in $SourcePath) {
                 $Root = if ($WildcardRoot) { $WildcardRoot } else { $Source }
 
-                $AllSourceFiles = Get-ChildItem -LiteralPath $Source -Recurse:$Recurse -File -ErrorAction $ListErrorAction
+                Assert-DestinationNotInSource -Source $Source -Destination $Destination -Recurse:$Recurse
 
-                foreach ($SourceFile in $AllSourceFiles) {
-                    $DestFile = Get-DestinationFilePath -File $SourceFile.FullName -Source $Root -Destination $Destination
+                if ($Mirror -and $Recurse) {
+                    #ForEach-Object inside @() so that this is always an array: member access (.FullName) on a single
+                    #result gives a plain string, which += would then concatenate to rather than append to.
+                    $SourceFolders = @(Get-ChildItem -LiteralPath $Source -Recurse -Directory -ErrorAction Stop | ForEach-Object { $_.FullName })
+
+                    #A folder matched by a wildcard is itself a folder within the source tree.
+                    if ($WildcardRoot -and (Test-Path -LiteralPath $Source -PathType Container)) {
+                        $SourceFolders += $Source
+                    }
+
+                    foreach ($SourceFolder in $SourceFolders) {
+                        $DestFolder = Get-DestinationFilePath -File $SourceFolder -Source $Root -Destination $Destination
+                        [void]$MirrorKeepFolders.Add([System.IO.Path]::GetFullPath($DestFolder))
+                    }
+                }
+
+                $AllSourceFiles = @(Get-ChildItem -LiteralPath $Source -Recurse:$Recurse -File -ErrorAction $ListErrorAction)
+
+                for ($Index = 0; $Index -lt $AllSourceFiles.Count; $Index++) {
+                    $SourceFile = $AllSourceFiles[$Index]
+
+                    Write-FileProgress -Activity 'Copy-FileHash' -Source $Source -Index $Index -Count $AllSourceFiles.Count -File $SourceFile.FullName -Stopwatch $ProgressStopwatch
+
+                    #GetFullPath normalizes any doubled separators, so that paths in messages and errors are clean.
+                    $DestFile = [System.IO.Path]::GetFullPath(
+                        (Get-DestinationFilePath -File $SourceFile.FullName -Source $Root -Destination $Destination)
+                    )
 
                     if ($Mirror) {
-                        [void]$MirrorKeep.Add([System.IO.Path]::GetFullPath($DestFile))
+                        [void]$MirrorKeep.Add($DestFile)
                     }
 
                     #Get-ChildItem's own -Exclude is filtered manually here rather than passed through, since combined
@@ -164,13 +208,13 @@ function Copy-FileHash {
                         continue
                     }
 
-                    $Status = (Get-FileChangeStatus -SourceFile $SourceFile -DestFile $DestFile -Algorithm $Algorithm).Status
+                    $Change = Get-FileChangeStatus -SourceFile $SourceFile -DestFile $DestFile -Algorithm $Algorithm
 
-                    if ($Status -eq 'Unchanged') {
+                    if ($Change.Status -eq 'Unchanged') {
                         continue
                     }
 
-                    if ($Status -eq 'New') {
+                    if ($Change.Status -eq 'New') {
                         #Only the parent folder is created up front, so that a failed or declined copy does not leave
                         #a placeholder file behind in the destination.
                         $DestDir = Split-Path -Parent $DestFile
@@ -182,12 +226,39 @@ function Copy-FileHash {
 
                     if ($PSCmdlet.ShouldProcess($SourceFile.FullName, 'Copy-Item')) {
                         Copy-Item -LiteralPath $SourceFile.FullName -Destination $DestFile -Force:$Force -PassThru:$PassThru
+
+                        #$? is false if the copy failed with a non-terminating error, in which case there is nothing to verify.
+                        if ($Verify -and $?) {
+                            #The source hash is reused if the files were already hashed (when they were the same size).
+                            $SourceHash = if ($Change.SourceHash) {
+                                $Change.SourceHash
+                            }
+                            else {
+                                (Get-FileHash -LiteralPath $SourceFile.FullName -Algorithm $Algorithm).Hash
+                            }
+                            $CopiedHash = (Get-FileHash -LiteralPath $DestFile -Algorithm $Algorithm).Hash
+
+                            if ($CopiedHash -ne $SourceHash) {
+                                $VerifyError = @{
+                                    Message      = "Verification failed: the hash of '$DestFile' does not match that of '$($SourceFile.FullName)' after copying."
+                                    Category     = 'InvalidResult'
+                                    ErrorId      = 'VerificationFailed'
+                                    TargetObject = $DestFile
+                                }
+                                Write-Error @VerifyError
+                            }
+                            else {
+                                Write-Verbose "Verified: $DestFile"
+                            }
+                        }
                     }
                 }
             }
         }
     }
     end {
+        Write-Progress -Id 1 -Activity 'Copy-FileHash' -Completed
+
         if ($Mirror) {
             $DestFiles = (Get-ChildItem -LiteralPath $Destination -Recurse:$Recurse -File -ErrorAction Stop).FullName
 
@@ -195,6 +266,31 @@ function Copy-FileHash {
                 if (-not $MirrorKeep.Contains([System.IO.Path]::GetFullPath($DestFile))) {
                     if ($PSCmdlet.ShouldProcess($DestFile, 'Remove-Item')) {
                         Remove-Item -LiteralPath $DestFile
+                    }
+                }
+            }
+
+            if ($Recurse) {
+                #Deepest first (a subfolder's path is always longer than its parent's), so that a folder emptied by
+                #removing its empty subfolders can then be removed itself. Hidden folders are left alone, as hidden
+                #files and folders are not copied or removed either.
+                $DestFolders = Get-ChildItem -LiteralPath $Destination -Recurse -Directory -ErrorAction Stop |
+                    Sort-Object -Property { $_.FullName.Length } -Descending
+
+                foreach ($DestFolder in $DestFolders) {
+                    $DestFolderPath = [System.IO.Path]::GetFullPath($DestFolder.FullName)
+
+                    if ($MirrorKeepFolders.Contains($DestFolderPath)) {
+                        continue
+                    }
+
+                    #-Force so that a folder containing only hidden items is not considered empty.
+                    if (Get-ChildItem -LiteralPath $DestFolderPath -Force | Select-Object -First 1) {
+                        continue
+                    }
+
+                    if ($PSCmdlet.ShouldProcess($DestFolderPath, 'Remove-Item')) {
+                        Remove-Item -LiteralPath $DestFolderPath
                     }
                 }
             }
