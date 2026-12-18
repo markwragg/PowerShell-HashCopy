@@ -12,6 +12,9 @@ function Copy-FileHash {
             date of the files to determine if a file has changed. This can occur in situations where file modified dates have been changed, such
             as when cloning a set of files from a source control system.
 
+            To avoid unnecessary hashing, a file is only hashed when its destination file exists and is the same size. A source file whose
+            destination file does not exist is new, and one whose destination file is a different size has changed, without either being hashed.
+
         .PARAMETER Path
             The path to the source file/s or folder/s to copy any new or changed files from.
 
@@ -161,16 +164,15 @@ function Copy-FileHash {
                         continue
                     }
 
-                    $SourceHash = (Get-FileHash -LiteralPath $SourceFile.FullName -Algorithm $Algorithm).hash
+                    $Status = Get-FileChangeStatus -SourceFile $SourceFile -DestFile $DestFile -Algorithm $Algorithm
 
-                    if (Test-Path -LiteralPath $DestFile) {
-                        $DestHash = (Get-FileHash -LiteralPath $DestFile -Algorithm $Algorithm).hash
+                    if ($Status -eq 'Unchanged') {
+                        continue
                     }
-                    else {
-                        #A $null destination hash never equals a real hash, so new files (including empty ones) are always
-                        #copied. Only the parent folder is created up front, so that a failed or declined copy does not leave
+
+                    if ($Status -eq 'New') {
+                        #Only the parent folder is created up front, so that a failed or declined copy does not leave
                         #a placeholder file behind in the destination.
-                        $DestHash = $null
                         $DestDir = Split-Path -Parent $DestFile
 
                         if (-not (Test-Path -LiteralPath $DestDir) -and $PSCmdlet.ShouldProcess($DestDir, 'New-Item')) {
@@ -178,7 +180,7 @@ function Copy-FileHash {
                         }
                     }
 
-                    if (($SourceHash -ne $DestHash) -and $PSCmdlet.ShouldProcess($SourceFile.FullName, 'Copy-Item')) {
+                    if ($PSCmdlet.ShouldProcess($SourceFile.FullName, 'Copy-Item')) {
                         Copy-Item -LiteralPath $SourceFile.FullName -Destination $DestFile -Force:$Force -PassThru:$PassThru
                     }
                 }

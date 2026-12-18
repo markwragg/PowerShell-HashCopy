@@ -7,6 +7,7 @@ Describe "Copy-FileHash PS$PSVersion" {
         . $PSScriptRoot/../HashCopy/Private/Get-DestinationFilePath.ps1
         . $PSScriptRoot/../HashCopy/Private/Test-ExcludeMatch.ps1
         . $PSScriptRoot/../HashCopy/Private/Get-WildcardRoot.ps1
+        . $PSScriptRoot/../HashCopy/Private/Get-FileChangeStatus.ps1
     }
 
     $CopyParams1 = @{
@@ -593,6 +594,36 @@ Describe "Copy-FileHash PS$PSVersion" {
         It 'Should reject <_>' -ForEach 'MACTripleDES', 'RIPEMD160' {
             { Copy-FileHash -Path $TestDrive -Destination $TestDrive -Algorithm $_ } |
                 Should -Throw "Cannot validate argument on parameter 'Algorithm'*"
+        }
+    }
+
+    Context 'Copy-FileHash only hashes files that are the same size' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/SizeCheckSource'
+            $Destination = Join-Path $TestDrive '/SizeCheckDest'
+
+            New-Item (Join-Path $Path '/newfile.txt') -Value 'new' -Force
+            New-Item (Join-Path $Path '/resized.txt') -Value 'longer content' -Force
+            New-Item (Join-Path $Destination '/resized.txt') -Value 'short' -Force
+
+            #Calls through to the real Get-FileHash, so that results are genuine while calls can still be counted. The real
+            #command is captured first because Pester also intercepts the module-qualified name, so calling
+            #Microsoft.PowerShell.Utility\Get-FileHash from within the mock would recurse into the mock.
+            $RealGetFileHash = Get-Command -Name Get-FileHash -CommandType Cmdlet, Function
+            Mock Get-FileHash { & $RealGetFileHash @PesterBoundParameters }
+
+            Copy-FileHash -Path $Path -Destination $Destination
+        }
+
+        It 'Should copy a new file' {
+            (Join-Path $Destination '/newfile.txt') | Should -FileContentMatchExactly 'new'
+        }
+        It 'Should copy a file whose destination is a different size' {
+            (Join-Path $Destination '/resized.txt') | Should -FileContentMatchExactly 'longer content'
+        }
+        It 'Should not hash either file' {
+            Should -Invoke Get-FileHash -Times 0 -Exactly
         }
     }
 }

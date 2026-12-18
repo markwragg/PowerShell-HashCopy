@@ -12,6 +12,9 @@ function Compare-FileHash {
             date of the files to determine if a file has changed. This can occur in situations where file modified dates have been changed, such
             as when cloning a set of files from a source control system.
 
+            To avoid unnecessary hashing, a file is only hashed when its destination file exists and is the same size. A source file whose
+            destination file does not exist is new, and one whose destination file is a different size has changed, without either being hashed.
+
         .PARAMETER Path
             The path to the source file/s or folder/s to copy any new or changed files from.
 
@@ -113,23 +116,15 @@ function Compare-FileHash {
                 #Get-ChildItem's own -Exclude is filtered manually here rather than passed through, since combined
                 #with -LiteralPath it silently fails to filter anything on Windows PowerShell 5.1 (though it works
                 #correctly on PowerShell 7+) when -Recurse is not also specified.
-                $SourceFiles = (Get-ChildItem -LiteralPath $Source -Recurse:$Recurse -File |
-                        Where-Object { -not (Test-ExcludeMatch -Name $_.Name -Exclude $Exclude) }).FullName
+                $SourceFiles = Get-ChildItem -LiteralPath $Source -Recurse:$Recurse -File |
+                    Where-Object { -not (Test-ExcludeMatch -Name $_.Name -Exclude $Exclude) }
 
                 foreach ($SourceFile in $SourceFiles) {
-                    $DestFile = Get-DestinationFilePath -File $SourceFile -Source $Root -Destination $Destination
-                    $SourceHash = (Get-FileHash -LiteralPath $SourceFile -Algorithm $Algorithm).hash
+                    $DestFile = Get-DestinationFilePath -File $SourceFile.FullName -Source $Root -Destination $Destination
+                    $Status = Get-FileChangeStatus -SourceFile $SourceFile -DestFile $DestFile -Algorithm $Algorithm
 
-                    if (Test-Path -LiteralPath $DestFile) {
-                        $DestHash = (Get-FileHash -LiteralPath $DestFile -Algorithm $Algorithm).hash
-                    }
-                    else {
-                        Write-Verbose "New file: $SourceFile"
-                        $DestHash = $null
-                    }
-
-                    if ($SourceHash -ne $DestHash) {
-                        Get-ChildItem -LiteralPath $SourceFile
+                    if ($Status -ne 'Unchanged') {
+                        Get-ChildItem -LiteralPath $SourceFile.FullName
                     }
                 }
             }
