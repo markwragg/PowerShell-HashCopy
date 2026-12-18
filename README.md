@@ -91,7 +91,7 @@ Valid `-Algorithm` values are: SHA1 | SHA256 | SHA384 | SHA512 | MD5.
 
 ### Compare-FileHash
 
-If you'd like to check which files will be copied from a source path before actually using `Copy-FileHash`, you can use `Compare-FileHash`. Given the same parameters, it performs the same comparison as `Copy-FileHash` and returns a result for each file that would be copied:
+If you'd like to check which files will be copied from a source path before actually using `Copy-FileHash`, you can use `Compare-FileHash`. Given the same parameters, it performs the same comparison as `Copy-FileHash` and returns the file object of each source file that would be copied, displayed like this:
 
 ```
 Status  Reason           RelativePath
@@ -101,7 +101,7 @@ Changed SizeDiffers      somefile.txt
 Changed HashDiffers      otherfile.txt
 ```
 
-Each result also has `SourcePath`, `DestinationPath`, `SourceHash` and `DestinationHash` properties (use `Format-List *` to see them). The hashes are only populated when the files were hashed, which only happens when both exist and are the same size.
+These are the same file objects that `Get-ChildItem` returns, so you can use them in the same way (for example, pipe them to `Copy-Item`), with `Status`, `Reason`, `RelativePath`, `SourcePath`, `DestinationPath`, `SourceHash` and `DestinationHash` properties added. To see the full detail, use for example `Format-List Name, Status, Reason, SourcePath, DestinationPath, SourceHash, DestinationHash`, or use `Format-Table -View children` for a standard file listing. The hashes are only populated when the files were hashed, which only happens when both exist and are the same size.
 
 Check which files would be copied from one single directory to another:
 
@@ -120,12 +120,6 @@ Use `-Mirror` to also return the files that `Copy-FileHash -Mirror` would remove
 
 ```powershell
 Compare-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files -Recurse -Mirror
-```
-
-To get the new or changed source files as file objects (as `Compare-FileHash` returned prior to v1.3.0):
-
-```powershell
-Compare-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files | Get-Item -LiteralPath { $_.SourcePath }
 ```
 
 The same cmdlets work on Linux or macOS, for example comparing two directories on macOS:

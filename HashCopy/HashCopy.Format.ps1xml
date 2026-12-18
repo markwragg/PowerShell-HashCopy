@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Default display for the results of Compare-FileHash. These are System.IO.FileInfo objects (so remain compatible
+    with Get-ChildItem's output), with the HashCopy.FileComparison type name inserted and comparison properties added.
+    The full detail can be seen with Format-List *, and the standard file view with Format-Table -View children.
+-->
+<Configuration>
+    <ViewDefinitions>
+        <View>
+            <Name>HashCopy.FileComparison</Name>
+            <ViewSelectedBy>
+                <TypeName>HashCopy.FileComparison</TypeName>
+            </ViewSelectedBy>
+            <TableControl>
+                <TableHeaders>
+                    <TableColumnHeader>
+                        <Label>Status</Label>
+                        <Width>9</Width>
+                    </TableColumnHeader>
+                    <TableColumnHeader>
+                        <Label>Reason</Label>
+                        <Width>16</Width>
+                    </TableColumnHeader>
+                    <TableColumnHeader>
+                        <Label>RelativePath</Label>
+                    </TableColumnHeader>
+                </TableHeaders>
+                <TableRowEntries>
+                    <TableRowEntry>
+                        <TableColumnItems>
+                            <TableColumnItem>
+                                <PropertyName>Status</PropertyName>
+                            </TableColumnItem>
+                            <TableColumnItem>
+                                <PropertyName>Reason</PropertyName>
+                            </TableColumnItem>
+                            <TableColumnItem>
+                                <PropertyName>RelativePath</PropertyName>
+                            </TableColumnItem>
+                        </TableColumnItems>
+                    </TableRowEntry>
+                </TableRowEntries>
+            </TableControl>
+        </View>
+    </ViewDefinitions>
+</Configuration>

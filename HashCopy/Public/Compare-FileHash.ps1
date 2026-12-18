@@ -18,7 +18,9 @@ function Compare-FileHash {
             To avoid unnecessary hashing, a file is only hashed when its destination file exists and is the same size. A source file whose
             destination file does not exist is new, and one whose destination file is a different size has changed, without either being hashed.
 
-            Each result is a HashCopy.FileComparison object with the following properties:
+            Each result is a System.IO.FileInfo object for the source file (or, for a Removed file, the destination file), so it can be
+            used in the same way as the output of Get-ChildItem, for example piped to Copy-Item. Each also has the following properties
+            added, of which Status, Reason and RelativePath are displayed by default:
 
             Status          : New, Changed, Removed (only with -Mirror) or Unchanged (only with -IncludeEqual).
             Reason          : NotInDestination (New), SizeDiffers or HashDiffers (Changed), NotInSource (Removed), or empty (Unchanged).
@@ -72,12 +74,12 @@ function Compare-FileHash {
             Returns the files that Copy-FileHash -Mirror would remove from the destination.
 
         .EXAMPLE
-            Compare-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files | Where-Object Status -ne 'Removed' | Get-Item -LiteralPath { $_.SourcePath }
+            Compare-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files -Recurse | Format-List Name, Status, Reason, SourcePath, DestinationPath, SourceHash, DestinationHash
 
-            Returns the source files that are new or changed as file objects.
+            Shows the full detail of each comparison result.
     #>
     [cmdletbinding()]
-    [OutputType('HashCopy.FileComparison')]
+    [OutputType([System.IO.FileInfo])]
     param(
         [Parameter(Mandatory, ValueFromPipeline, ValueFromPipelineByPropertyName, ParameterSetName = 'Path')]
         [ValidateScript( {if (Test-Path $_) {$True} Else { Throw '-Path must be a valid path.'} })]
@@ -132,17 +134,18 @@ function Compare-FileHash {
         $PathComparer = if ($IsLinux) { [StringComparer]::Ordinal } else { [StringComparer]::OrdinalIgnoreCase }
         $MirrorKeep = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList $PathComparer
 
-        #Status, Reason and RelativePath are shown by default; the other properties are available via Select-Object or Format-List.
-        $DefaultDisplay = New-Object -TypeName 'System.Management.Automation.PSPropertySet' -ArgumentList @(
-            'DefaultDisplayPropertySet', [string[]]@('Status', 'Reason', 'RelativePath')
-        )
-        $StandardMembers = [System.Management.Automation.PSMemberInfo[]]@($DefaultDisplay)
+        #Results are the FileInfo objects themselves (rather than new objects) so that output remains compatible with
+        #Get-ChildItem's, with the comparison details added as properties. The HashCopy.FileComparison type name is
+        #inserted so that the table view in HashCopy.Format.ps1xml (Status, Reason, RelativePath) is used for display.
+        function Add-ComparisonDetail {
+            #$File is deliberately untyped, so that the object from Get-ChildItem (including the PSPath etc. properties
+            #it adds, which Copy-Item and similar cmdlets bind to via the pipeline) is passed and returned unchanged.
+            param(
+                $File,
+                $Status, $Reason, $SourcePath, $DestinationPath, $SourceHash, $DestinationHash
+            )
 
-        function Get-ComparisonResult {
-            param($Status, $Reason, $SourcePath, $DestinationPath, $SourceHash, $DestinationHash)
-
-            $Result = [pscustomobject]@{
-                PSTypeName      = 'HashCopy.FileComparison'
+            $Details = [ordered]@{
                 Status          = $Status
                 Reason          = $Reason
                 RelativePath    = $DestinationPath.Substring($DestinationRoot.Length).TrimStart('\', '/')
@@ -151,7 +154,16 @@ function Compare-FileHash {
                 SourceHash      = $SourceHash
                 DestinationHash = $DestinationHash
             }
-            $Result | Add-Member -MemberType MemberSet -Name PSStandardMembers -Value $StandardMembers -PassThru
+
+            foreach ($Name in $Details.Keys) {
+                $File | Add-Member -MemberType NoteProperty -Name $Name -Value $Details[$Name] -Force
+            }
+
+            if ($File.PSObject.TypeNames[0] -ne 'HashCopy.FileComparison') {
+                $File.PSObject.TypeNames.Insert(0, 'HashCopy.FileComparison')
+            }
+
+            $File
         }
     }
     process {
@@ -206,7 +218,11 @@ function Compare-FileHash {
                     $Change = Get-FileChangeStatus -SourceFile $SourceFile -DestFile $DestFile -Algorithm $Algorithm
 
                     if ($Change.Status -ne 'Unchanged' -or $IncludeEqual) {
+                        #The file is retrieved again by its full path (as prior versions did) rather than reusing the object
+                        #from enumerating the folder, since on Windows PowerShell 5.1 a FileInfo converts to a string as the
+                        #path it was created from: the full path here, but only the name from folder enumeration.
                         $ResultParams = @{
+                            File            = Get-ChildItem -LiteralPath $SourceFile.FullName
                             Status          = $Change.Status
                             Reason          = $Change.Reason
                             SourcePath      = $SourceFile.FullName
@@ -214,7 +230,7 @@ function Compare-FileHash {
                             SourceHash      = $Change.SourceHash
                             DestinationHash = $Change.DestinationHash
                         }
-                        Get-ComparisonResult @ResultParams
+                        Add-ComparisonDetail @ResultParams
                     }
                 }
             }
@@ -222,14 +238,16 @@ function Compare-FileHash {
     }
     end {
         if ($Mirror) {
-            $DestFiles = (Get-ChildItem -LiteralPath $Destination -Recurse:$Recurse -File -ErrorAction Stop).FullName
+            $DestFiles = Get-ChildItem -LiteralPath $Destination -Recurse:$Recurse -File -ErrorAction Stop
 
             foreach ($DestFile in $DestFiles) {
-                $DestFile = [System.IO.Path]::GetFullPath($DestFile)
+                $DestPath = [System.IO.Path]::GetFullPath($DestFile.FullName)
 
-                if (-not $MirrorKeep.Contains($DestFile)) {
-                    Write-Verbose "Removed file: $DestFile"
-                    Get-ComparisonResult -Status 'Removed' -Reason 'NotInSource' -DestinationPath $DestFile
+                if (-not $MirrorKeep.Contains($DestPath)) {
+                    Write-Verbose "Removed file: $DestPath"
+                    #Retrieved again by full path for the same reason as source files are, in the process block.
+                    $RemovedFile = Get-ChildItem -LiteralPath $DestPath -Force
+                    Add-ComparisonDetail -File $RemovedFile -Status 'Removed' -Reason 'NotInSource' -DestinationPath $DestPath
                 }
             }
         }

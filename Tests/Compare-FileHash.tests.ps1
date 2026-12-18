@@ -45,7 +45,7 @@ Describe "Compare-FileHash PS$PSVersion" {
             }
 
             It 'Compare-FileHash should return two files' {
-                (Compare-FileHash -Path $Path -Destination $Destination -Recurse:$Recurse).SourcePath | Should -Be @((Join-Path $Path '/somenewfile.txt'), (Join-Path $Path '/someoriginalfile.txt'))
+                Compare-FileHash -Path $Path -Destination $Destination -Recurse:$Recurse | Should -Be @((Join-Path $Path '/somenewfile.txt'), (Join-Path $Path '/someoriginalfile.txt'))
             }
             It 'Should not copy somenewfile.txt to destination' {
                     (Join-Path $Destination '/somenewfile.txt') | Should -Not -Exist
@@ -64,7 +64,7 @@ Describe "Compare-FileHash PS$PSVersion" {
             }
 
             It 'Compare-FileHash should return one file' {
-                (Compare-FileHash -Path $Path -Destination $Destination -Recurse:$Recurse).SourcePath | Should -Be (Join-Path $Path '/Somesubdir/someoriginalfile.txt')
+                Compare-FileHash -Path $Path -Destination $Destination -Recurse:$Recurse | Should -Be (Join-Path $Path '/Somesubdir/someoriginalfile.txt')
             }
             It 'Should not copy new someorginalfile.txt to subfolder destination' {
                     (Join-Path $Destination '/Somesubdir/someoriginalfile.txt') | Should -Not -Exist
@@ -84,7 +84,7 @@ Describe "Compare-FileHash PS$PSVersion" {
             }
 
             It 'Compare-FileHash should return one file' {
-                (Compare-FileHash -Path $Path -Destination $Destination -Recurse:$Recurse).SourcePath | Should -Be (Join-Path $Path '/Somedir/Someotherdir/someoriginalfile.txt')
+                Compare-FileHash -Path $Path -Destination $Destination -Recurse:$Recurse | Should -Be (Join-Path $Path '/Somedir/Someotherdir/someoriginalfile.txt')
             }
             It 'Should not copy new someoriginalfile.txt to sub-subfolder destination' {
                     (Join-Path $Destination '/Somedir/Someotherdir/someoriginalfile.txt') | Should -Not -Exist
@@ -139,7 +139,7 @@ Describe "Compare-FileHash PS$PSVersion" {
                 Get-ChildItem (Join-Path $Destination '/') | Should -Be $null
             }
             It 'Compare-FileHash should return one file' {
-                (Compare-FileHash -Path $Path -Destination $Destination -Recurse:$Recurse).SourcePath | Should -Be (Join-Path $Path '/someoriginalfile.txt')
+                Compare-FileHash -Path $Path -Destination $Destination -Recurse:$Recurse | Should -Be (Join-Path $Path '/someoriginalfile.txt')
             }
             It 'The destination folder should not contain someoriginalfile.txt' {
                     (Join-Path $Destination '/someoriginalfile.txt') | Should -Not -Exist
@@ -189,7 +189,7 @@ Describe "Compare-FileHash PS$PSVersion" {
             }
 
             It 'Compare-FileHash should return two files' {
-                (Compare-FileHash -LiteralPath $LiteralPath -Destination $Destination).SourcePath | Should -Be @((Join-Path $LiteralPath '/somenewfile.txt'), (Join-Path $LiteralPath '/someoriginalfile.txt'))
+                Compare-FileHash -LiteralPath $LiteralPath -Destination $Destination | Should -Be @((Join-Path $LiteralPath '/somenewfile.txt'), (Join-Path $LiteralPath '/someoriginalfile.txt'))
             }
             It 'Should not copy somenewfile.txt to destination' {
                 (Join-Path $Destination '/somenewfile.txt') | Should -Not -Exist
@@ -254,7 +254,7 @@ Describe "Compare-FileHash PS$PSVersion" {
         }
 
         It 'Should return only the non-excluded file' {
-            (Compare-FileHash -Path $Path -Destination $Destination -Exclude 'excludeme.txt').SourcePath |
+            Compare-FileHash -Path $Path -Destination $Destination -Exclude 'excludeme.txt' |
                 Should -Be (Join-Path $Path '/keepme.txt')
         }
     }
@@ -271,7 +271,7 @@ Describe "Compare-FileHash PS$PSVersion" {
         }
 
         It 'Should return the file when using a non-default -Algorithm' {
-            (Compare-FileHash -Path $Path -Destination $Destination -Algorithm SHA512).SourcePath |
+            Compare-FileHash -Path $Path -Destination $Destination -Algorithm SHA512 |
                 Should -Be (Join-Path $Path '/somefile.txt')
         }
     }
@@ -288,7 +288,7 @@ Describe "Compare-FileHash PS$PSVersion" {
         }
 
         It 'Should return the file when -Path is supplied via the pipeline' {
-            ($Path | Compare-FileHash -Destination $Destination).SourcePath | Should -Be (Join-Path $Path '/somefile.txt')
+            $Path | Compare-FileHash -Destination $Destination | Should -Be (Join-Path $Path '/somefile.txt')
         }
     }
 
@@ -308,7 +308,7 @@ Describe "Compare-FileHash PS$PSVersion" {
 
         It 'Should return only the changed file' {
             $Result = Compare-FileHash -LiteralPath $Path -Destination $Destination
-            $Result.RelativePath | Should -Be 'changed[1].txt'
+            $Result.Name | Should -Be 'changed[1].txt'
         }
         It 'Should accept a -LiteralPath containing [ ] characters' {
             { Compare-FileHash -LiteralPath $Path -Destination $Destination } | Should -Not -Throw
@@ -329,7 +329,7 @@ Describe "Compare-FileHash PS$PSVersion" {
 
         It 'Should compare files against the same subfolder in the destination and return only the changed file' {
             $Result = Compare-FileHash -Path (Join-Path $Path '*') -Destination $Destination -Recurse
-            $Result.SourcePath | Should -Be (Join-Path $Path '/Sub/changed.txt')
+            $Result.FullName | Should -Be (Join-Path $Path '/Sub/changed.txt')
         }
     }
 
@@ -361,7 +361,7 @@ Describe "Compare-FileHash PS$PSVersion" {
         }
 
         It 'Should return both the new file and the file whose destination is a different size' {
-            ($Result.RelativePath | Sort-Object) | Should -Be @('newfile.txt', 'resized.txt')
+            ($Result.Name | Sort-Object) | Should -Be @('newfile.txt', 'resized.txt')
         }
         It 'Should not hash either file' {
             Should -Invoke Get-FileHash -Times 0 -Exactly
@@ -392,11 +392,21 @@ Describe "Compare-FileHash PS$PSVersion" {
         It 'Should return one result per new or changed file only' {
             ($Result.RelativePath | Sort-Object) | Should -Be @('resized.txt', 'samesize.txt', (Join-Path 'Sub' 'new.txt'))
         }
-        It 'Should return HashCopy.FileComparison objects' {
-            $Result | ForEach-Object { $_.PSObject.TypeNames[0] | Should -Be 'HashCopy.FileComparison' }
+        It 'Should return the source file objects, as Get-ChildItem does' {
+            $Result | ForEach-Object {
+                $_ | Should -BeOfType [System.IO.FileInfo]
+                $_.FullName | Should -Be $_.SourcePath
+                $_.PSPath | Should -Not -BeNullOrEmpty
+            }
         }
-        It 'Should show Status, Reason and RelativePath by default' {
-            $Result[0].PSStandardMembers.DefaultDisplayPropertySet.ReferencedPropertyNames | Should -Be @('Status', 'Reason', 'RelativePath')
+        It 'Should return file objects that convert to a string as their full path, as in prior versions' {
+            #On Windows PowerShell 5.1 a FileInfo converts to a string as the path it was created from, which for a file
+            #from a folder enumeration is only its name.
+            $Result | ForEach-Object { "$_" | Should -Be $_.FullName }
+        }
+        It 'Should insert the HashCopy.FileComparison type name, for the default display' {
+            $Result | ForEach-Object { $_.PSObject.TypeNames[0] | Should -Be 'HashCopy.FileComparison' }
+            $Result | ForEach-Object { $_.PSObject.TypeNames | Should -Contain 'System.IO.FileInfo' }
         }
         It 'Should report a new file with Status New and Reason NotInDestination' {
             $New.Status | Should -Be 'New'
@@ -430,9 +440,13 @@ Describe "Compare-FileHash PS$PSVersion" {
             $Result.RelativePath | ForEach-Object { $_ | Should -Not -Match '^[\\/]' }
             $Result.DestinationPath | ForEach-Object { $_ | Should -Not -Match '[\\/]{2}' }
         }
-        It 'Should allow the source files to be retrieved via the SourcePath property' {
-            $Files = $Result | Get-Item -LiteralPath { $_.SourcePath }
-            ($Files.Name | Sort-Object) | Should -Be @('new.txt', 'resized.txt', 'samesize.txt')
+        It 'Should be possible to pipe the results to Copy-Item' {
+            $CopyTarget = Join-Path $TestDrive '/OutputPipeTarget'
+            New-Item -ItemType Directory $CopyTarget
+
+            $Result | Copy-Item -Destination $CopyTarget
+
+            (Get-ChildItem $CopyTarget).Name | Sort-Object | Should -Be @('new.txt', 'resized.txt', 'samesize.txt')
         }
     }
 
@@ -488,6 +502,11 @@ Describe "Compare-FileHash PS$PSVersion" {
             $Removed.DestinationPath | Should -Be (Join-Path $Destination '/Sub/stray.txt')
             $Removed.SourcePath | Should -BeNullOrEmpty
         }
+        It 'Should return the destination file object for a Removed file' {
+            $Removed | Should -BeOfType [System.IO.FileInfo]
+            $Removed.FullName | Should -Be (Join-Path $Destination '/Sub/stray.txt')
+            "$Removed" | Should -Be $Removed.FullName
+        }
         It 'Should still report new files from every piped source' {
             ($Result | Where-Object Status -eq 'New').RelativePath | Should -Be (Join-Path 'Sub' 'two.txt')
         }
@@ -524,6 +543,38 @@ Describe "Compare-FileHash PS$PSVersion" {
         }
         It 'Should report no differences once the copy is done' {
             Compare-FileHash @Params | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'Compare-FileHash default display (via the module, so that HashCopy.Format.ps1xml is loaded)' {
+
+        BeforeAll {
+            Import-Module (Join-Path $PSScriptRoot '../HashCopy/HashCopy.psd1') -Force
+
+            $Path = Join-Path $TestDrive '/DisplaySource'
+            $Destination = Join-Path $TestDrive '/DisplayDest'
+
+            New-Item (Join-Path $Path '/Sub/new.txt') -Value 'new' -Force
+            New-Item -ItemType Directory $Destination -Force
+
+            #Module-qualified, since the function is also dot-sourced into this scope by the BeforeAll above.
+            $Result = HashCopy\Compare-FileHash -Path $Path -Destination $Destination -Recurse
+            $Lines = ($Result | Out-String -Width 200) -split '\r?\n' | Where-Object { $_.Trim() }
+        }
+
+        AfterAll {
+            Remove-Module HashCopy -ErrorAction SilentlyContinue
+        }
+
+        It 'Should define a view for HashCopy.FileComparison' {
+            Get-FormatData -TypeName 'HashCopy.FileComparison' | Should -Not -BeNullOrEmpty
+        }
+        It 'Should display Status, Reason and RelativePath as a table by default' {
+            $Lines[0] | Should -Match '^\s*Status\s+Reason\s+RelativePath\s*$'
+            $Lines[2] | Should -Match ('^\s*New\s+NotInDestination\s+' + [regex]::Escape((Join-Path 'Sub' 'new.txt')) + '\s*$')
+        }
+        It 'Should still be possible to display the result as a standard file listing' {
+            ($Result | Format-Table -View children | Out-String -Width 200) | Should -Match 'LastWriteTime'
         }
     }
 }
