@@ -35,6 +35,9 @@ To avoid unnecessary hashing, a file is only hashed when its destination file ex
 A source file whose
 destination file does not exist is new, and one whose destination file is a different size has changed, without either being hashed.
 
+The Destination folder cannot be the same as a Source folder or, when -Recurse is used, inside one, as this would copy
+the Destination into itself.
+
 Each result is a System.IO.FileInfo object for the source file (or, for a Removed file, the destination file), so it can be
 used in the same way as the output of Get-ChildItem, for example piped to Copy-Item.
 Each also has the following properties
@@ -181,6 +184,8 @@ Also returns a result with a Status of Removed for each file in the Destination 
 any of the Source paths: the files that Copy-FileHash -Mirror would remove.
 As with Copy-FileHash -Mirror, a Destination file
 that corresponds to an excluded Source file is not returned.
+Folders that Copy-FileHash -Mirror -Recurse
+would remove are not returned, as results are files only.
 
 ```yaml
 Type: SwitchParameter

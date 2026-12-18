@@ -1,6 +1,6 @@
 # Change Log
 
-## !Deploy 1.4.0
+## [1.4.0] - 2026-12-18
 
 * [Feature] `Copy-FileHash` has a new `-Verify` switch. After each file is copied, the copied file is hashed and compared with the source file, and a mismatch is reported as a non-terminating `VerificationFailed` error. The source hash is reused if the files were already hashed for the comparison.
 * [Feature] `Copy-FileHash -Mirror -Recurse` now also removes folders from the destination that are empty once files have been removed and that are not in any source. The destination folder itself is never removed.

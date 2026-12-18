@@ -8,13 +8,14 @@ Copies files from one location to another based on determining change via comput
 ### Path
 ```
 Copy-FileHash -Path <String[]> -Destination <String> [-Algorithm <String>] [-Exclude <String[]>] [-PassThru]
- [-Recurse] [-Mirror] [-Force] [-ProgressAction <ActionPreference>] [-WhatIf] [-Confirm] [<CommonParameters>]
+ [-Recurse] [-Mirror] [-Verify] [-Force] [-ProgressAction <ActionPreference>] [-WhatIf] [-Confirm]
+ [<CommonParameters>]
 ```
 
 ### LiteralPath
 ```
 Copy-FileHash -LiteralPath <String[]> -Destination <String> [-Algorithm <String>] [-Exclude <String[]>]
- [-PassThru] [-Recurse] [-Mirror] [-Force] [-ProgressAction <ActionPreference>] [-WhatIf] [-Confirm]
+ [-PassThru] [-Recurse] [-Mirror] [-Verify] [-Force] [-ProgressAction <ActionPreference>] [-WhatIf] [-Confirm]
  [<CommonParameters>]
 ```
 
@@ -32,6 +33,9 @@ as when cloning a set of files from a source control system.
 To avoid unnecessary hashing, a file is only hashed when its destination file exists and is the same size.
 A source file whose
 destination file does not exist is new, and one whose destination file is a different size has changed, without either being hashed.
+
+The Destination folder cannot be the same as a Source folder or, when -Recurse is used, inside one, as this would copy
+the Destination into itself.
 
 ## EXAMPLES
 
@@ -173,6 +177,27 @@ of them.
 Removal happens once all Source paths have been processed.
 Files matching -Exclude are never copied, but a
 Destination file that corresponds to an excluded Source file is kept.
+
+When used with -Recurse, any folder in the Destination path that is empty once files have been removed, and that does
+not correspond to a folder in any of the Source paths, is also removed.
+The Destination folder itself is never removed.
+
+```yaml
+Type: SwitchParameter
+Parameter Sets: (All)
+Aliases:
+
+Required: False
+Position: Named
+Default value: False
+Accept pipeline input: False
+Accept wildcard characters: False
+```
+
+### -Verify
+After each file is copied, computes the hash of the copied file and checks that it matches the source file.
+A mismatch
+is reported as a non-terminating error and the copied file is left in place.
 
 ```yaml
 Type: SwitchParameter
