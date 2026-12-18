@@ -28,7 +28,7 @@ function Copy-FileHash {
             hash function includes the property that it is not possible to find two distinct inputs that generate the same hash values. Hash
             functions are commonly used with digital signatures and for data integrity. The acceptable values for this parameter are:
 
-            SHA1 | SHA256 | SHA384 | SHA512 | MACTripleDES | MD5 | RIPEMD160
+            SHA1 | SHA256 | SHA384 | SHA512 | MD5
 
             If no value is specified, or if the parameter is omitted, the default value is SHA256.
 
@@ -73,7 +73,7 @@ function Copy-FileHash {
         [string]
         $Destination,
 
-        [ValidateSet('SHA1', 'SHA256', 'SHA384', 'SHA512', 'MACTripleDES', 'MD5', 'RIPEMD160')]
+        [ValidateSet('SHA1', 'SHA256', 'SHA384', 'SHA512', 'MD5')]
         [string]
         $Algorithm = 'SHA256',
 
@@ -116,60 +116,71 @@ function Copy-FileHash {
         $MirrorKeep = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList $PathComparer
     }
     process {
-        #Path/LiteralPath are resolved here rather than in begin, since Mandatory pipeline-bound
-        #parameters are not yet populated when begin runs.
-        try {
-            $SourcePath = if ($PSBoundParameters.ContainsKey('LiteralPath')) {
-                (Resolve-Path -LiteralPath $LiteralPath).Path
-            }
-            else {
-                (Resolve-Path -Path $Path).Path
-            }
-        }
-        catch {
-            throw $_
-        }
-
         #With -Mirror, an incomplete listing of the source (e.g. an access denied subfolder) would cause the
         #corresponding destination files to be removed, so any enumeration error is made terminating.
         $ListErrorAction = if ($Mirror) { 'Stop' } else { $ErrorActionPreference }
 
-        foreach ($Source in $SourcePath) {
-            $AllSourceFiles = Get-ChildItem -LiteralPath $Source -Recurse:$Recurse -File -ErrorAction $ListErrorAction
+        #Path/LiteralPath are resolved here rather than in begin, since Mandatory pipeline-bound
+        #parameters are not yet populated when begin runs.
+        $IsLiteral = $PSBoundParameters.ContainsKey('LiteralPath')
+        $InputPaths = if ($IsLiteral) { $LiteralPath } else { $Path }
 
-            foreach ($SourceFile in $AllSourceFiles) {
-                $DestFile = Get-DestinationFilePath -File $SourceFile.FullName -Source $Source -Destination $Destination
-
-                if ($Mirror) {
-                    [void]$MirrorKeep.Add([System.IO.Path]::GetFullPath($DestFile))
-                }
-
-                #Get-ChildItem's own -Exclude is filtered manually here rather than passed through, since combined
-                #with -LiteralPath it silently fails to filter anything on Windows PowerShell 5.1 (though it works
-                #correctly on PowerShell 7+) when -Recurse is not also specified.
-                if (Test-ExcludeMatch -Name $SourceFile.Name -Exclude $Exclude) {
-                    continue
-                }
-
-                $SourceHash = (Get-FileHash -LiteralPath $SourceFile.FullName -Algorithm $Algorithm).hash
-
-                if (Test-Path -LiteralPath $DestFile) {
-                    $DestHash = (Get-FileHash -LiteralPath $DestFile -Algorithm $Algorithm).hash
+        foreach ($InputPath in $InputPaths) {
+            try {
+                $SourcePath = if ($IsLiteral) {
+                    (Resolve-Path -LiteralPath $InputPath).ProviderPath
                 }
                 else {
-                    #A $null destination hash never equals a real hash, so new files (including empty ones) are always
-                    #copied. Only the parent folder is created up front, so that a failed or declined copy does not leave
-                    #a placeholder file behind in the destination.
-                    $DestHash = $null
-                    $DestDir = Split-Path -Parent $DestFile
-
-                    if (-not (Test-Path -LiteralPath $DestDir) -and $PSCmdlet.ShouldProcess($DestDir, 'New-Item')) {
-                        New-Item -Path $DestDir -ItemType Directory -Force | Out-Null
-                    }
+                    (Resolve-Path -Path $InputPath).ProviderPath
                 }
 
-                if (($SourceHash -ne $DestHash) -and $PSCmdlet.ShouldProcess($SourceFile.FullName, 'Copy-Item')) {
-                    Copy-Item -LiteralPath $SourceFile.FullName -Destination $DestFile -Force:$Force -PassThru:$PassThru
+                #For a -Path containing wildcards, file paths are made relative to the folder before the first wildcard
+                #rather than to each matched item, so that subfolder structure is preserved rather than flattened.
+                $WildcardRoot = if (-not $IsLiteral) { Get-WildcardRoot -Path $InputPath }
+            }
+            catch {
+                throw $_
+            }
+
+            foreach ($Source in $SourcePath) {
+                $Root = if ($WildcardRoot) { $WildcardRoot } else { $Source }
+
+                $AllSourceFiles = Get-ChildItem -LiteralPath $Source -Recurse:$Recurse -File -ErrorAction $ListErrorAction
+
+                foreach ($SourceFile in $AllSourceFiles) {
+                    $DestFile = Get-DestinationFilePath -File $SourceFile.FullName -Source $Root -Destination $Destination
+
+                    if ($Mirror) {
+                        [void]$MirrorKeep.Add([System.IO.Path]::GetFullPath($DestFile))
+                    }
+
+                    #Get-ChildItem's own -Exclude is filtered manually here rather than passed through, since combined
+                    #with -LiteralPath it silently fails to filter anything on Windows PowerShell 5.1 (though it works
+                    #correctly on PowerShell 7+) when -Recurse is not also specified.
+                    if (Test-ExcludeMatch -Name $SourceFile.Name -Exclude $Exclude) {
+                        continue
+                    }
+
+                    $SourceHash = (Get-FileHash -LiteralPath $SourceFile.FullName -Algorithm $Algorithm).hash
+
+                    if (Test-Path -LiteralPath $DestFile) {
+                        $DestHash = (Get-FileHash -LiteralPath $DestFile -Algorithm $Algorithm).hash
+                    }
+                    else {
+                        #A $null destination hash never equals a real hash, so new files (including empty ones) are always
+                        #copied. Only the parent folder is created up front, so that a failed or declined copy does not leave
+                        #a placeholder file behind in the destination.
+                        $DestHash = $null
+                        $DestDir = Split-Path -Parent $DestFile
+
+                        if (-not (Test-Path -LiteralPath $DestDir) -and $PSCmdlet.ShouldProcess($DestDir, 'New-Item')) {
+                            New-Item -Path $DestDir -ItemType Directory -Force | Out-Null
+                        }
+                    }
+
+                    if (($SourceHash -ne $DestHash) -and $PSCmdlet.ShouldProcess($SourceFile.FullName, 'Copy-Item')) {
+                        Copy-Item -LiteralPath $SourceFile.FullName -Destination $DestFile -Force:$Force -PassThru:$PassThru
+                    }
                 }
             }
         }

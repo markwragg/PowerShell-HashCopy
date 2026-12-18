@@ -6,6 +6,7 @@ Describe "Compare-FileHash PS$PSVersion" {
         . $PSScriptRoot/../HashCopy/Public/Compare-FileHash.ps1
         . $PSScriptRoot/../HashCopy/Private/Get-DestinationFilePath.ps1
         . $PSScriptRoot/../HashCopy/Private/Test-ExcludeMatch.ps1
+        . $PSScriptRoot/../HashCopy/Private/Get-WildcardRoot.ps1
     }
 
     $CopyParams1 = @{
@@ -310,6 +311,32 @@ Describe "Compare-FileHash PS$PSVersion" {
         }
         It 'Should accept a -LiteralPath containing [ ] characters' {
             { Compare-FileHash -LiteralPath $Path -Destination $Destination } | Should -Not -Throw
+        }
+    }
+
+    Context 'Compare-FileHash with a wildcard -Path' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/WildcardSource'
+            $Destination = Join-Path $TestDrive '/WildcardDest'
+
+            New-Item (Join-Path $Path '/Sub/same.txt') -Value 'same' -Force
+            New-Item (Join-Path $Path '/Sub/changed.txt') -Value 'new' -Force
+            New-Item (Join-Path $Destination '/Sub/same.txt') -Value 'same' -Force
+            New-Item (Join-Path $Destination '/Sub/changed.txt') -Value 'old' -Force
+        }
+
+        It 'Should compare files against the same subfolder in the destination and return only the changed file' {
+            $Result = Compare-FileHash -Path (Join-Path $Path '*') -Destination $Destination -Recurse
+            $Result.FullName | Should -Be (Join-Path $Path '/Sub/changed.txt')
+        }
+    }
+
+    Context 'Compare-FileHash -Algorithm with an algorithm that is no longer supported' {
+
+        It 'Should reject <_>' -ForEach 'MACTripleDES', 'RIPEMD160' {
+            { Compare-FileHash -Path $TestDrive -Destination $TestDrive -Algorithm $_ } |
+                Should -Throw "Cannot validate argument on parameter 'Algorithm'*"
         }
     }
 }
