@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+* [Breaking] `Compare-FileHash` now returns a `HashCopy.FileComparison` object per file instead of a file object. Each has a `Status` (`New`, `Changed`, `Removed` or `Unchanged`), a `Reason` (`NotInDestination`, `SizeDiffers`, `HashDiffers` or `NotInSource`), `RelativePath`, `SourcePath`, `DestinationPath`, and `SourceHash` / `DestinationHash` when the files were hashed. To get file objects as before, use `Compare-FileHash ... | Get-Item -LiteralPath { $_.SourcePath }`.
+* [Feature] `Compare-FileHash` has a new `-Mirror` switch that also returns the destination files that `Copy-FileHash -Mirror` would remove, with a `Status` of `Removed`.
+* [Feature] `Compare-FileHash` has a new `-IncludeEqual` switch that also returns unchanged files, with a `Status` of `Unchanged`.
 * [Feature] `Copy-FileHash` and `Compare-FileHash` now compare file sizes before hashing. A file whose destination is a different size is treated as changed without either file being hashed, and new files are no longer hashed at all. Files are only hashed when both exist and are the same size, which can greatly reduce the time taken for large files or trees.
 
 ## [1.2.0] - 2026-12-18

@@ -91,7 +91,17 @@ Valid `-Algorithm` values are: SHA1 | SHA256 | SHA384 | SHA512 | MD5.
 
 ### Compare-FileHash
 
-If you'd like to check which files will be copied from a source path before actually using `Copy-FileHash`, you can use `Compare-FileHash`. This cmdlet outputs file objects for any new or modified file having performed the same comparison as the `Copy-` cmdlet (e.g via using Get-FileHash of the source and destination file to determine if they are different).
+If you'd like to check which files will be copied from a source path before actually using `Copy-FileHash`, you can use `Compare-FileHash`. Given the same parameters, it performs the same comparison as `Copy-FileHash` and returns a result for each file that would be copied:
+
+```
+Status  Reason           RelativePath
+------  ------           ------------
+New     NotInDestination Sub\newfile.txt
+Changed SizeDiffers      somefile.txt
+Changed HashDiffers      otherfile.txt
+```
+
+Each result also has `SourcePath`, `DestinationPath`, `SourceHash` and `DestinationHash` properties (use `Format-List *` to see them). The hashes are only populated when the files were hashed, which only happens when both exist and are the same size.
 
 Check which files would be copied from one single directory to another:
 
@@ -105,6 +115,18 @@ Compare-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files -Recurse
 ```
 
 As with `Copy-FileHash` you can use `-LiteralPath` instead of `-Path` to have paths interpreted literally.
+
+Use `-Mirror` to also return the files that `Copy-FileHash -Mirror` would remove from the destination (with a `Status` of `Removed`), and `-IncludeEqual` to also return files that are unchanged:
+
+```powershell
+Compare-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files -Recurse -Mirror
+```
+
+To get the new or changed source files as file objects (as `Compare-FileHash` returned prior to v1.3.0):
+
+```powershell
+Compare-FileHash -Path C:\Some\Files -Destination D:\Some\Other\Files | Get-Item -LiteralPath { $_.SourcePath }
+```
 
 The same cmdlets work on Linux or macOS, for example comparing two directories on macOS:
 

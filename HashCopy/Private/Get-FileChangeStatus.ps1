@@ -1,12 +1,19 @@
 function Get-FileChangeStatus {
     <#
         .SYNOPSIS
-            Returns whether a source file is New, Changed or Unchanged compared to its destination file.
+            Returns whether a source file is New, Changed or Unchanged compared to its destination file, and why.
 
         .DESCRIPTION
             Files are only hashed when it is necessary to determine whether they differ. A destination file that does not
             exist is New, and one whose size differs from the source file is Changed, without either file being hashed.
             Only when both files exist and are the same size are their hashes computed and compared.
+
+            Returns an object with the following properties:
+
+            Status          : New, Changed or Unchanged.
+            Reason          : NotInDestination, SizeDiffers, HashDiffers or $null (when Unchanged).
+            SourceHash      : The source file hash, or $null if the files were not hashed.
+            DestinationHash : The destination file hash, or $null if the files were not hashed.
 
         .PARAMETER SourceFile
             The source file.
@@ -21,7 +28,7 @@ function Get-FileChangeStatus {
             Get-FileChangeStatus -SourceFile (Get-Item C:\Some\File.txt) -DestFile D:\Some\File.txt -Algorithm SHA256
     #>
     [cmdletbinding()]
-    [OutputType([string])]
+    [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory)]
         [System.IO.FileInfo]
@@ -36,9 +43,18 @@ function Get-FileChangeStatus {
         $Algorithm
     )
 
+    $Result = [pscustomobject]@{
+        Status          = 'Unchanged'
+        Reason          = $null
+        SourceHash      = $null
+        DestinationHash = $null
+    }
+
     if (-not (Test-Path -LiteralPath $DestFile)) {
         Write-Verbose "New file: $($SourceFile.FullName)"
-        return 'New'
+        $Result.Status = 'New'
+        $Result.Reason = 'NotInDestination'
+        return $Result
     }
 
     #-Force so that hidden destination files (which Test-Path finds) can also be retrieved.
@@ -46,16 +62,19 @@ function Get-FileChangeStatus {
 
     if ($DestItem.Length -ne $SourceFile.Length) {
         Write-Verbose "Changed file (size differs): $($SourceFile.FullName)"
-        return 'Changed'
+        $Result.Status = 'Changed'
+        $Result.Reason = 'SizeDiffers'
+        return $Result
     }
 
-    $SourceHash = (Get-FileHash -LiteralPath $SourceFile.FullName -Algorithm $Algorithm).Hash
-    $DestHash = (Get-FileHash -LiteralPath $DestFile -Algorithm $Algorithm).Hash
+    $Result.SourceHash = (Get-FileHash -LiteralPath $SourceFile.FullName -Algorithm $Algorithm).Hash
+    $Result.DestinationHash = (Get-FileHash -LiteralPath $DestFile -Algorithm $Algorithm).Hash
 
-    if ($SourceHash -ne $DestHash) {
+    if ($Result.SourceHash -ne $Result.DestinationHash) {
         Write-Verbose "Changed file (hash differs): $($SourceFile.FullName)"
-        return 'Changed'
+        $Result.Status = 'Changed'
+        $Result.Reason = 'HashDiffers'
     }
 
-    return 'Unchanged'
+    return $Result
 }
