@@ -389,22 +389,155 @@ Describe "Copy-FileHash PS$PSVersion" {
         }
     }
 
-    Context 'Copy-FileHash -Mirror with multiple source paths' {
+    Context 'Copy-FileHash -Mirror with a single file as -Path' {
 
         BeforeAll {
-            $CopyMirrorParams = @{
-                Path        = @((Join-Path $TestDrive '/TempSource1'), (Join-Path $TestDrive '/TempSource2'))
-                Destination = Join-Path $TestDrive '/TempDest'
-                Recurse     = $true
-                Mirror      = $true
-            }
+            $Path = Join-Path $TestDrive '/MirrorFileSource'
+            $Destination = Join-Path $TestDrive '/MirrorFileDest'
 
-            New-Item -ItemType Directory $CopyMirrorParams.Path
-            New-Item -ItemType Directory $CopyMirrorParams.Destination
+            New-Item -ItemType Directory $Path
+            New-Item -ItemType Directory $Destination
+            New-Item (Join-Path $Path '/somefile.txt') -Value 'content'
+            New-Item (Join-Path $Destination '/strayfile.txt') -Value 'stray'
+
+            Copy-FileHash -Path (Join-Path $Path '/somefile.txt') -Destination $Destination -Mirror
         }
 
-        It 'Should throw when using -Mirror with multiple source paths' {
-            { Copy-FileHash @CopyMirrorParams } | Should -Throw
+        It 'Should keep the file that was just copied' {
+            (Join-Path $Destination '/somefile.txt') | Should -FileContentMatchExactly 'content'
+        }
+        It 'Should remove a destination file that is not the source file' {
+            (Join-Path $Destination '/strayfile.txt') | Should -Not -Exist
+        }
+    }
+
+    Context 'Copy-FileHash -Mirror with multiple source paths as <Name>' -ForEach @(
+        @{ Name = 'an array'; UsePipeline = $false }
+        @{ Name = 'pipeline input'; UsePipeline = $true }
+    ) {
+
+        BeforeAll {
+            $Root = Join-Path $TestDrive "/MirrorMulti$UsePipeline"
+            $Source1 = Join-Path $Root '/Source1'
+            $Source2 = Join-Path $Root '/Source2'
+            $Destination = Join-Path $Root '/Dest'
+
+            New-Item -ItemType Directory $Source1, $Source2, $Destination
+            New-Item (Join-Path $Source1 '/one.txt') -Value '1'
+            New-Item (Join-Path $Source2 '/two.txt') -Value '2'
+            New-Item (Join-Path $Destination '/strayfile.txt') -Value 'stray'
+
+            if ($UsePipeline) {
+                $Source1, $Source2 | Copy-FileHash -Destination $Destination -Mirror
+            }
+            else {
+                Copy-FileHash -Path $Source1, $Source2 -Destination $Destination -Mirror
+            }
+        }
+
+        It 'Should keep the file copied from the first source' {
+            (Join-Path $Destination '/one.txt') | Should -Exist
+        }
+        It 'Should keep the file copied from the second source' {
+            (Join-Path $Destination '/two.txt') | Should -Exist
+        }
+        It 'Should remove a destination file that is in neither source' {
+            (Join-Path $Destination '/strayfile.txt') | Should -Not -Exist
+        }
+    }
+
+    Context 'Copy-FileHash -Mirror with -Exclude' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/MirrorExcludeSource'
+            $Destination = Join-Path $TestDrive '/MirrorExcludeDest'
+
+            New-Item -ItemType Directory $Path
+            New-Item -ItemType Directory $Destination
+            New-Item (Join-Path $Path '/excludeme.txt') -Value 'new'
+            New-Item (Join-Path $Destination '/excludeme.txt') -Value 'old'
+
+            Copy-FileHash -Path $Path -Destination $Destination -Exclude 'excludeme.txt' -Mirror
+        }
+
+        It 'Should neither update nor remove a destination file that corresponds to an excluded source file' {
+            (Join-Path $Destination '/excludeme.txt') | Should -FileContentMatchExactly 'old'
+        }
+    }
+
+    Context 'Copy-FileHash -Mirror with a PSDrive -Destination' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/MirrorDriveSource'
+
+            New-Item -ItemType Directory $Path
+            New-Item -ItemType Directory (Join-Path $TestDrive '/MirrorDriveDest')
+            New-Item (Join-Path $Path '/somefile.txt') -Value 'content'
+
+            Copy-FileHash -Path $Path -Destination 'TestDrive:/MirrorDriveDest' -Mirror
+        }
+
+        It 'Should not remove the file that was just copied' {
+            (Join-Path $TestDrive '/MirrorDriveDest/somefile.txt') | Should -Exist
+        }
+    }
+
+    Context 'Copy-FileHash when the copy of a new file fails' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/FailedCopySource'
+            $Destination = Join-Path $TestDrive '/FailedCopyDest'
+
+            New-Item -ItemType Directory $Path
+            New-Item -ItemType Directory $Destination
+            New-Item (Join-Path $Path '/Subdir/somefile.txt') -Value 'content' -Force
+
+            Mock Copy-Item { throw 'Simulated copy failure' }
+
+            { Copy-FileHash -Path $Path -Destination $Destination -Recurse } | Should -Throw 'Simulated copy failure'
+        }
+
+        It 'Should not leave a placeholder file in the destination' {
+            (Join-Path $Destination '/Subdir/somefile.txt') | Should -Not -Exist
+        }
+        It 'Should still create the missing destination folder' {
+            (Join-Path $Destination '/Subdir') | Should -Exist
+        }
+    }
+
+    Context 'Copy-FileHash with a new empty source file' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/EmptyFileSource'
+            $Destination = Join-Path $TestDrive '/EmptyFileDest'
+
+            New-Item -ItemType Directory $Path
+            New-Item -ItemType Directory $Destination
+            New-Item (Join-Path $Path '/emptyfile.txt')
+        }
+
+        It 'Should copy the empty file and return it when -PassThru is used' {
+            $Result = Copy-FileHash -Path $Path -Destination $Destination -PassThru
+            $Result.Name | Should -Be 'emptyfile.txt'
+            (Get-Item (Join-Path $Destination '/emptyfile.txt')).Length | Should -Be 0
+        }
+    }
+
+    Context 'Copy-FileHash -WhatIf with a new file in a missing subfolder' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/WhatIfSubdirSource'
+            $Destination = Join-Path $TestDrive '/WhatIfSubdirDest'
+
+            New-Item -ItemType Directory $Path
+            New-Item -ItemType Directory $Destination
+            New-Item (Join-Path $Path '/Subdir/somefile.txt') -Value 'content' -Force
+
+            Copy-FileHash -Path $Path -Destination $Destination -Recurse -WhatIf
+        }
+
+        It 'Should not create the destination subfolder' {
+            (Join-Path $Destination '/Subdir') | Should -Not -Exist
         }
     }
 }

@@ -111,6 +111,27 @@ Describe "Get-DestinationFilePath PS$PSVersion" {
         }
     }
 
+    Context 'Destination path contains $ characters' {
+
+        BeforeAll {
+            $Source = Join-Path $TestDrive 'DollarSource'
+            New-Item -ItemType Directory $Source -Force
+        }
+
+        It 'Treats <Name> in Destination literally rather than as a regex substitution' -ForEach @(
+            @{ Name = '$_'; Folder = 'Dest$_x' }
+            @{ Name = '$1'; Folder = 'Dest$1' }
+            @{ Name = '$&'; Folder = 'Dest$&' }
+            @{ Name = 'a trailing $ (as in an admin share)'; Folder = 'c$' }
+        ) {
+            $Destination = Join-Path $TestDrive $Folder
+            $File = Join-Path $Source 'somefile.txt'
+
+            Get-DestinationFilePath -File $File -Source $Source -Destination $Destination |
+                Should -Be (Join-Path $Destination 'somefile.txt')
+        }
+    }
+
     Context 'Mandatory parameters' {
 
         It 'Requires -File' {

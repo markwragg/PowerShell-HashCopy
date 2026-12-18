@@ -39,7 +39,9 @@ function Get-DestinationFilePath {
     $ResolvedSource = Convert-Path -LiteralPath $Source
 
     $DestFile = Join-Path (Split-Path -Parent $File) -ChildPath '/'
-    $DestFile = $DestFile -Replace "^$([Regex]::Escape($ResolvedSource))", $Destination
+    #$ characters in Destination are doubled so that -Replace treats them literally, rather than as substitution
+    #tokens such as $_ or $1 (e.g. for an administrative share path like \\server\c$\).
+    $DestFile = $DestFile -Replace "^$([Regex]::Escape($ResolvedSource))", $Destination.Replace('$', '$$')
     $DestFile = Join-Path -Path $DestFile -ChildPath (Split-Path -Leaf $File)
 
     Return $DestFile

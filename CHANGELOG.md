@@ -1,5 +1,14 @@
 # Change Log
 
+## [Unreleased]
+
+* [Fix] `Copy-FileHash -Mirror` no longer deletes every destination file (including the one it has just copied) when `-Path` is a single file.
+* [Fix] `Copy-FileHash -Mirror` no longer deletes files copied from earlier sources when multiple source paths are piped in. Removal now happens once, after all sources have been processed, and only for destination files that correspond to no file in any source. As a result `-Mirror` now also accepts an array of source paths, rather than throwing.
+* [Fix] `Copy-FileHash -Mirror` now stops with an error, rather than removing destination files, if the source cannot be fully listed (e.g. an access denied subfolder).
+* [Fix] `Compare-FileHash` now uses `-LiteralPath` throughout, so files whose names contain `[` or `]` are no longer silently reported as unchanged.
+* [Fix] A `$` in the `-Destination` path (e.g. `\\server\c$\` or a folder named `$_`) no longer corrupts the computed destination file paths.
+* [Fix] `Copy-FileHash` no longer leaves a placeholder file in the destination when copying a new file fails or is declined at a `-Confirm` prompt.
+
 ## [1.1.0] - 2026-09-23
 
 * [Fix] `Copy-FileHash` and `Compare-FileHash` now use `-LiteralPath` throughout when resolving and copying files, so paths containing characters such as `[` and `]` are no longer misinterpreted as wildcards ([#12](https://github.com/markwragg/PowerShell-HashCopy/issues/12)).
