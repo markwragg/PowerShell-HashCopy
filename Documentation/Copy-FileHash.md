@@ -163,6 +163,12 @@ Accept wildcard characters: False
 
 ### -Mirror
 Use to remove files from the Destination path that are no longer in any of the Source paths.
+When multiple Source paths
+are given (as an array or via the pipeline) a Destination file is only removed if it does not correspond to a file in any
+of them.
+Removal happens once all Source paths have been processed.
+Files matching -Exclude are never copied, but a
+Destination file that corresponds to an excluded Source file is kept.
 
 ```yaml
 Type: SwitchParameter
