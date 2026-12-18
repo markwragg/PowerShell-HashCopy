@@ -3,7 +3,7 @@
 [<img src="hashcopy-logo.png" align="right" width="100">](https://www.powershellgallery.com/packages/HashCopys)
 
 [![Build Status](https://github.com/markwragg/PowerShell-HashCopy/actions/workflows/build.yml/badge.svg)](https://github.com/markwragg/PowerShell-HashCopy/actions/workflows/build.yml)
-![coverage](https://img.shields.io/badge/coverage-95%25-brightgreen.svg)
+![coverage](https://img.shields.io/badge/coverage-96%25-brightgreen.svg)
 [![PowerShell Gallery Version](https://img.shields.io/powershellgallery/v/hashcopy?label=PS%20Gallery)](https://www.powershellgallery.com/packages/hashcopy)
 [![PowerShell Gallery Downloads](https://img.shields.io/powershellgallery/dt/hashcopy?color=D3D3D3)](https://www.powershellgallery.com/packages/hashcopy)
 

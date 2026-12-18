@@ -29,6 +29,10 @@ date of the files to determine if a file has changed.
 This can occur in situations where file modified dates have been changed, such
 as when cloning a set of files from a source control system.
 
+To avoid unnecessary hashing, a file is only hashed when its destination file exists and is the same size.
+A source file whose
+destination file does not exist is new, and one whose destination file is a different size has changed, without either being hashed.
+
 ## EXAMPLES
 
 ### EXAMPLE 1

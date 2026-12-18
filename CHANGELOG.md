@@ -1,6 +1,6 @@
 # Change Log
 
-## !Deploy 1.3.0
+## [1.3.0] - 2026-12-18
 
 * [Feature] The file objects returned by `Compare-FileHash` now have properties saying why each file was returned: a `Status` (`New`, `Changed`, `Removed` or `Unchanged`), a `Reason` (`NotInDestination`, `SizeDiffers`, `HashDiffers` or `NotInSource`), `RelativePath`, `SourcePath`, `DestinationPath`, and `SourceHash` / `DestinationHash` when the files were hashed. They are still the same file objects as before, so existing scripts are unaffected, but they now display as a table of `Status`, `Reason` and `RelativePath` by default. Use `Format-Table -View children` for the previous file listing display.
 * [Feature] `Compare-FileHash` has a new `-Mirror` switch that also returns the destination files that `Copy-FileHash -Mirror` would remove, with a `Status` of `Removed`.
