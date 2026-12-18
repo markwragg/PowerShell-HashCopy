@@ -1,5 +1,9 @@
 # Change Log
 
+## [Unreleased]
+
+* [Feature] `Copy-FileHash` and `Compare-FileHash` now compare file sizes before hashing. A file whose destination is a different size is treated as changed without either file being hashed, and new files are no longer hashed at all. Files are only hashed when both exist and are the same size, which can greatly reduce the time taken for large files or trees.
+
 ## [1.2.0] - 2026-12-18
 
 * [Breaking] `MACTripleDES` and `RIPEMD160` are no longer accepted by `-Algorithm`. `MACTripleDES` never worked with this module, because `Get-FileHash` uses a random key for it each time, so every file always appeared changed. `RIPEMD160` is not supported by `Get-FileHash` on PowerShell 7+. Use `SHA1`, `SHA256` (the default), `SHA384`, `SHA512` or `MD5`.
