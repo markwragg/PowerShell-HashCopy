@@ -45,7 +45,7 @@ Describe "Compare-FileHash PS$PSVersion" {
             }
 
             It 'Compare-FileHash should return two files' {
-                Compare-FileHash -Path $Path -Destination $Destination -Recurse:$Recurse  | Should -Be @((Join-Path $Path '/somenewfile.txt'), (Join-Path $Path '/someoriginalfile.txt'))
+                Compare-FileHash -Path $Path -Destination $Destination -Recurse:$Recurse | Should -Be @((Join-Path $Path '/somenewfile.txt'), (Join-Path $Path '/someoriginalfile.txt'))
             }
             It 'Should not copy somenewfile.txt to destination' {
                     (Join-Path $Destination '/somenewfile.txt') | Should -Not -Exist
@@ -365,6 +365,216 @@ Describe "Compare-FileHash PS$PSVersion" {
         }
         It 'Should not hash either file' {
             Should -Invoke Get-FileHash -Times 0 -Exactly
+        }
+    }
+
+    Context 'Compare-FileHash output objects' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/OutputSource'
+            $Destination = Join-Path $TestDrive '/OutputDest'
+
+            New-Item (Join-Path $Path '/Sub/new.txt') -Value 'new' -Force
+            New-Item (Join-Path $Path '/resized.txt') -Value 'longer content' -Force
+            New-Item (Join-Path $Destination '/resized.txt') -Value 'short' -Force
+            New-Item (Join-Path $Path '/samesize.txt') -Value 'newcontent' -Force
+            New-Item (Join-Path $Destination '/samesize.txt') -Value 'oldcontent' -Force
+            New-Item (Join-Path $Path '/same.txt') -Value 'same' -Force
+            New-Item (Join-Path $Destination '/same.txt') -Value 'same' -Force
+            New-Item (Join-Path $Destination '/destonly.txt') -Value 'destonly' -Force
+
+            $Result = Compare-FileHash -Path $Path -Destination $Destination -Recurse
+            $New = $Result | Where-Object { $_.RelativePath -eq (Join-Path 'Sub' 'new.txt') }
+            $Resized = $Result | Where-Object RelativePath -eq 'resized.txt'
+            $SameSize = $Result | Where-Object RelativePath -eq 'samesize.txt'
+        }
+
+        It 'Should return one result per new or changed file only' {
+            ($Result.RelativePath | Sort-Object) | Should -Be @('resized.txt', 'samesize.txt', (Join-Path 'Sub' 'new.txt'))
+        }
+        It 'Should return the source file objects, as Get-ChildItem does' {
+            $Result | ForEach-Object {
+                $_ | Should -BeOfType [System.IO.FileInfo]
+                $_.FullName | Should -Be $_.SourcePath
+                $_.PSPath | Should -Not -BeNullOrEmpty
+            }
+        }
+        It 'Should return file objects that convert to a string as their full path, as in prior versions' {
+            #On Windows PowerShell 5.1 a FileInfo converts to a string as the path it was created from, which for a file
+            #from a folder enumeration is only its name.
+            $Result | ForEach-Object { "$_" | Should -Be $_.FullName }
+        }
+        It 'Should insert the HashCopy.FileComparison type name, for the default display' {
+            $Result | ForEach-Object { $_.PSObject.TypeNames[0] | Should -Be 'HashCopy.FileComparison' }
+            $Result | ForEach-Object { $_.PSObject.TypeNames | Should -Contain 'System.IO.FileInfo' }
+        }
+        It 'Should report a new file with Status New and Reason NotInDestination' {
+            $New.Status | Should -Be 'New'
+            $New.Reason | Should -Be 'NotInDestination'
+        }
+        It 'Should report a file of a different size with Status Changed and Reason SizeDiffers' {
+            $Resized.Status | Should -Be 'Changed'
+            $Resized.Reason | Should -Be 'SizeDiffers'
+        }
+        It 'Should report a file of the same size with different content with Status Changed and Reason HashDiffers' {
+            $SameSize.Status | Should -Be 'Changed'
+            $SameSize.Reason | Should -Be 'HashDiffers'
+        }
+        It 'Should return the full source and destination paths' {
+            $New.SourcePath | Should -Be (Join-Path $Path '/Sub/new.txt')
+            $New.DestinationPath | Should -Be (Join-Path $Destination '/Sub/new.txt')
+        }
+        It 'Should return the hashes of files that were hashed' {
+            $SameSize.SourceHash | Should -Be (Get-FileHash -LiteralPath (Join-Path $Path '/samesize.txt')).Hash
+            $SameSize.DestinationHash | Should -Be (Get-FileHash -LiteralPath (Join-Path $Destination '/samesize.txt')).Hash
+        }
+        It 'Should not return hashes for files that were not hashed' {
+            $New.SourceHash | Should -BeNullOrEmpty
+            $Resized.SourceHash | Should -BeNullOrEmpty
+            $Resized.DestinationHash | Should -BeNullOrEmpty
+        }
+        It 'Should not report destination-only files without -Mirror' {
+            $Result.Status | Should -Not -Contain 'Removed'
+        }
+        It 'Should return clean relative and destination paths when -Path has no trailing separator' {
+            $Result.RelativePath | ForEach-Object { $_ | Should -Not -Match '^[\\/]' }
+            $Result.DestinationPath | ForEach-Object { $_ | Should -Not -Match '[\\/]{2}' }
+        }
+        It 'Should be possible to pipe the results to Copy-Item' {
+            $CopyTarget = Join-Path $TestDrive '/OutputPipeTarget'
+            New-Item -ItemType Directory $CopyTarget
+
+            $Result | Copy-Item -Destination $CopyTarget
+
+            (Get-ChildItem $CopyTarget).Name | Sort-Object | Should -Be @('new.txt', 'resized.txt', 'samesize.txt')
+        }
+    }
+
+    Context 'Compare-FileHash -IncludeEqual' {
+
+        BeforeAll {
+            $Path = Join-Path $TestDrive '/IncludeEqualSource'
+            $Destination = Join-Path $TestDrive '/IncludeEqualDest'
+
+            New-Item (Join-Path $Path '/same.txt') -Value 'same' -Force
+            New-Item (Join-Path $Destination '/same.txt') -Value 'same' -Force
+            New-Item (Join-Path $Path '/new.txt') -Value 'new' -Force
+
+            $Result = Compare-FileHash -Path $Path -Destination $Destination -IncludeEqual
+            $Same = $Result | Where-Object RelativePath -eq 'same.txt'
+        }
+
+        It 'Should also return unchanged files' {
+            ($Result.RelativePath | Sort-Object) | Should -Be @('new.txt', 'same.txt')
+        }
+        It 'Should report an unchanged file with Status Unchanged, no Reason and matching hashes' {
+            $Same.Status | Should -Be 'Unchanged'
+            $Same.Reason | Should -BeNullOrEmpty
+            $Same.SourceHash | Should -Not -BeNullOrEmpty
+            $Same.SourceHash | Should -Be $Same.DestinationHash
+        }
+    }
+
+    Context 'Compare-FileHash -Mirror' {
+
+        BeforeAll {
+            $Root = Join-Path $TestDrive '/CompareMirror'
+            $Source1 = Join-Path $Root '/Source1'
+            $Source2 = Join-Path $Root '/Source2'
+            $Destination = Join-Path $Root '/Dest'
+
+            New-Item (Join-Path $Source1 '/one.txt') -Value '1' -Force
+            New-Item (Join-Path $Source2 '/Sub/two.txt') -Value '2' -Force
+            New-Item (Join-Path $Source1 '/excludeme.txt') -Value 'new' -Force
+            New-Item (Join-Path $Destination '/one.txt') -Value '1' -Force
+            New-Item (Join-Path $Destination '/excludeme.txt') -Value 'old' -Force
+            New-Item (Join-Path $Destination '/Sub/stray.txt') -Value 'stray' -Force
+
+            $Result = $Source1, $Source2 | Compare-FileHash -Destination $Destination -Recurse -Mirror -Exclude 'excludeme.txt'
+            $Removed = $Result | Where-Object Status -eq 'Removed'
+        }
+
+        It 'Should report only the destination file that is in no source as Removed' {
+            $Removed.RelativePath | Should -Be (Join-Path 'Sub' 'stray.txt')
+        }
+        It 'Should give a Removed file Reason NotInSource, a DestinationPath and no SourcePath' {
+            $Removed.Reason | Should -Be 'NotInSource'
+            $Removed.DestinationPath | Should -Be (Join-Path $Destination '/Sub/stray.txt')
+            $Removed.SourcePath | Should -BeNullOrEmpty
+        }
+        It 'Should return the destination file object for a Removed file' {
+            $Removed | Should -BeOfType [System.IO.FileInfo]
+            $Removed.FullName | Should -Be (Join-Path $Destination '/Sub/stray.txt')
+            "$Removed" | Should -Be $Removed.FullName
+        }
+        It 'Should still report new files from every piped source' {
+            ($Result | Where-Object Status -eq 'New').RelativePath | Should -Be (Join-Path 'Sub' 'two.txt')
+        }
+    }
+
+    Context 'Compare-FileHash predicts what Copy-FileHash does' {
+
+        BeforeAll {
+            . $PSScriptRoot/../HashCopy/Public/Copy-FileHash.ps1
+
+            $Path = Join-Path $TestDrive '/PredictSource'
+            $Destination = Join-Path $TestDrive '/PredictDest'
+
+            New-Item (Join-Path $Path '/new.txt') -Value 'new' -Force
+            New-Item (Join-Path $Path '/Sub/changed.txt') -Value 'newcontent' -Force
+            New-Item (Join-Path $Destination '/Sub/changed.txt') -Value 'oldcontent' -Force
+            New-Item (Join-Path $Path '/same.txt') -Value 'same' -Force
+            New-Item (Join-Path $Destination '/same.txt') -Value 'same' -Force
+            New-Item (Join-Path $Destination '/stray.txt') -Value 'stray' -Force
+
+            $Params = @{ Path = $Path; Destination = $Destination; Recurse = $true; Mirror = $true }
+
+            $Predicted = Compare-FileHash @Params
+            $Copied = Copy-FileHash @Params -PassThru
+        }
+
+        It 'Should predict the files that are copied' {
+            ($Predicted | Where-Object Status -ne 'Removed').DestinationPath | Sort-Object |
+                Should -Be ($Copied.FullName | Sort-Object)
+        }
+        It 'Should predict the files that are removed' {
+            ($Predicted | Where-Object Status -eq 'Removed').DestinationPath | Should -Be (Join-Path $Destination '/stray.txt')
+            (Join-Path $Destination '/stray.txt') | Should -Not -Exist
+        }
+        It 'Should report no differences once the copy is done' {
+            Compare-FileHash @Params | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'Compare-FileHash default display (via the module, so that HashCopy.Format.ps1xml is loaded)' {
+
+        BeforeAll {
+            Import-Module (Join-Path $PSScriptRoot '../HashCopy/HashCopy.psd1') -Force
+
+            $Path = Join-Path $TestDrive '/DisplaySource'
+            $Destination = Join-Path $TestDrive '/DisplayDest'
+
+            New-Item (Join-Path $Path '/Sub/new.txt') -Value 'new' -Force
+            New-Item -ItemType Directory $Destination -Force
+
+            #Module-qualified, since the function is also dot-sourced into this scope by the BeforeAll above.
+            $Result = HashCopy\Compare-FileHash -Path $Path -Destination $Destination -Recurse
+            $Lines = ($Result | Out-String -Width 200) -split '\r?\n' | Where-Object { $_.Trim() }
+        }
+
+        AfterAll {
+            Remove-Module HashCopy -ErrorAction SilentlyContinue
+        }
+
+        It 'Should define a view for HashCopy.FileComparison' {
+            Get-FormatData -TypeName 'HashCopy.FileComparison' | Should -Not -BeNullOrEmpty
+        }
+        It 'Should display Status, Reason and RelativePath as a table by default' {
+            $Lines[0] | Should -Match '^\s*Status\s+Reason\s+RelativePath\s*$'
+            $Lines[2] | Should -Match ('^\s*New\s+NotInDestination\s+' + [regex]::Escape((Join-Path 'Sub' 'new.txt')) + '\s*$')
+        }
+        It 'Should still be possible to display the result as a standard file listing' {
+            ($Result | Format-Table -View children | Out-String -Width 200) | Should -Match 'LastWriteTime'
         }
     }
 }

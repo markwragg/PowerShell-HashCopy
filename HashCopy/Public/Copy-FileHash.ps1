@@ -164,7 +164,7 @@ function Copy-FileHash {
                         continue
                     }
 
-                    $Status = Get-FileChangeStatus -SourceFile $SourceFile -DestFile $DestFile -Algorithm $Algorithm
+                    $Status = (Get-FileChangeStatus -SourceFile $SourceFile -DestFile $DestFile -Algorithm $Algorithm).Status
 
                     if ($Status -eq 'Unchanged') {
                         continue

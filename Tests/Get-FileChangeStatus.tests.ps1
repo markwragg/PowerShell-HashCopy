@@ -22,7 +22,7 @@ Describe "Get-FileChangeStatus PS$PSVersion" {
     It 'Returns New without hashing when the destination file does not exist' {
         $SourceFile = New-Item (Join-Path $Source 'new.txt') -Value 'content' -Force
 
-        Get-FileChangeStatus -SourceFile $SourceFile -DestFile (Join-Path $Dest 'new.txt') -Algorithm SHA256 | Should -Be 'New'
+        (Get-FileChangeStatus -SourceFile $SourceFile -DestFile (Join-Path $Dest 'new.txt') -Algorithm SHA256).Status | Should -Be 'New'
         Should -Invoke Get-FileHash -Times 0 -Exactly
     }
 
@@ -30,7 +30,7 @@ Describe "Get-FileChangeStatus PS$PSVersion" {
         $SourceFile = New-Item (Join-Path $Source 'size.txt') -Value 'longer content' -Force
         $DestFile = New-Item (Join-Path $Dest 'size.txt') -Value 'short' -Force
 
-        Get-FileChangeStatus -SourceFile $SourceFile -DestFile $DestFile.FullName -Algorithm SHA256 | Should -Be 'Changed'
+        (Get-FileChangeStatus -SourceFile $SourceFile -DestFile $DestFile.FullName -Algorithm SHA256).Status | Should -Be 'Changed'
         Should -Invoke Get-FileHash -Times 0 -Exactly
     }
 
@@ -38,7 +38,7 @@ Describe "Get-FileChangeStatus PS$PSVersion" {
         $SourceFile = New-Item (Join-Path $Source 'samesize.txt') -Value 'newcontent' -Force
         $DestFile = New-Item (Join-Path $Dest 'samesize.txt') -Value 'oldcontent' -Force
 
-        Get-FileChangeStatus -SourceFile $SourceFile -DestFile $DestFile.FullName -Algorithm SHA256 | Should -Be 'Changed'
+        (Get-FileChangeStatus -SourceFile $SourceFile -DestFile $DestFile.FullName -Algorithm SHA256).Status | Should -Be 'Changed'
         Should -Invoke Get-FileHash -Times 2 -Exactly
     }
 
@@ -46,7 +46,7 @@ Describe "Get-FileChangeStatus PS$PSVersion" {
         $SourceFile = New-Item (Join-Path $Source 'same.txt') -Value 'content' -Force
         $DestFile = New-Item (Join-Path $Dest 'same.txt') -Value 'content' -Force
 
-        Get-FileChangeStatus -SourceFile $SourceFile -DestFile $DestFile.FullName -Algorithm SHA256 | Should -Be 'Unchanged'
+        (Get-FileChangeStatus -SourceFile $SourceFile -DestFile $DestFile.FullName -Algorithm SHA256).Status | Should -Be 'Unchanged'
         Should -Invoke Get-FileHash -Times 2 -Exactly
     }
 
@@ -54,7 +54,7 @@ Describe "Get-FileChangeStatus PS$PSVersion" {
         $SourceFile = New-Item (Join-Path $Source 'empty.txt') -Force
         $DestFile = New-Item (Join-Path $Dest 'empty.txt') -Force
 
-        Get-FileChangeStatus -SourceFile $SourceFile -DestFile $DestFile.FullName -Algorithm SHA256 | Should -Be 'Unchanged'
+        (Get-FileChangeStatus -SourceFile $SourceFile -DestFile $DestFile.FullName -Algorithm SHA256).Status | Should -Be 'Unchanged'
     }
 
     It 'Passes the requested algorithm to Get-FileHash' {
@@ -70,7 +70,7 @@ Describe "Get-FileChangeStatus PS$PSVersion" {
         $DestFile = New-Item (Join-Path $Dest 'hidden.txt') -Value 'content' -Force
         $DestFile.Attributes = $DestFile.Attributes -bor [System.IO.FileAttributes]::Hidden
 
-        Get-FileChangeStatus -SourceFile $SourceFile -DestFile $DestFile.FullName -Algorithm SHA256 | Should -Be 'Unchanged'
+        (Get-FileChangeStatus -SourceFile $SourceFile -DestFile $DestFile.FullName -Algorithm SHA256).Status | Should -Be 'Unchanged'
     }
 
     It 'Hashes files with [ ] characters in their names when they are the same size' {
@@ -79,7 +79,35 @@ Describe "Get-FileChangeStatus PS$PSVersion" {
         Set-Content -LiteralPath $SourcePath -Value 'content' -NoNewline
         Set-Content -LiteralPath $DestPath -Value 'CONTENT' -NoNewline
 
-        Get-FileChangeStatus -SourceFile (Get-Item -LiteralPath $SourcePath) -DestFile $DestPath -Algorithm SHA256 | Should -Be 'Changed'
+        (Get-FileChangeStatus -SourceFile (Get-Item -LiteralPath $SourcePath) -DestFile $DestPath -Algorithm SHA256).Status | Should -Be 'Changed'
         Should -Invoke Get-FileHash -Times 2 -Exactly
+    }
+
+    Context 'Reason and hashes' {
+
+        It 'Returns Reason <Reason> for a <Name> file, with hashes only when hashed' -ForEach @(
+            @{ Name = 'new'; SourceValue = 'abc'; DestValue = $null; Reason = 'NotInDestination'; Hashed = $false }
+            @{ Name = 'resized'; SourceValue = 'abcd'; DestValue = 'abc'; Reason = 'SizeDiffers'; Hashed = $false }
+            @{ Name = 'samesize'; SourceValue = 'abc'; DestValue = 'xyz'; Reason = 'HashDiffers'; Hashed = $true }
+            @{ Name = 'unchanged'; SourceValue = 'abc'; DestValue = 'abc'; Reason = $null; Hashed = $true }
+        ) {
+            $SourcePath = Join-Path $Source "reason-$Name.txt"
+            $DestPath = Join-Path $Dest "reason-$Name.txt"
+            Set-Content -LiteralPath $SourcePath -Value $SourceValue -NoNewline
+            if ($null -ne $DestValue) { Set-Content -LiteralPath $DestPath -Value $DestValue -NoNewline }
+
+            $Result = Get-FileChangeStatus -SourceFile (Get-Item -LiteralPath $SourcePath) -DestFile $DestPath -Algorithm SHA256
+
+            $Result.Reason | Should -Be $Reason
+
+            if ($Hashed) {
+                $Result.SourceHash | Should -Be (Get-FileHash -LiteralPath $SourcePath).Hash
+                $Result.DestinationHash | Should -Be (Get-FileHash -LiteralPath $DestPath).Hash
+            }
+            else {
+                $Result.SourceHash | Should -BeNullOrEmpty
+                $Result.DestinationHash | Should -BeNullOrEmpty
+            }
+        }
     }
 }

@@ -1,7 +1,10 @@
 # Change Log
 
-## [Unreleased]
+## !Deploy 1.3.0
 
+* [Feature] The file objects returned by `Compare-FileHash` now have properties saying why each file was returned: a `Status` (`New`, `Changed`, `Removed` or `Unchanged`), a `Reason` (`NotInDestination`, `SizeDiffers`, `HashDiffers` or `NotInSource`), `RelativePath`, `SourcePath`, `DestinationPath`, and `SourceHash` / `DestinationHash` when the files were hashed. They are still the same file objects as before, so existing scripts are unaffected, but they now display as a table of `Status`, `Reason` and `RelativePath` by default. Use `Format-Table -View children` for the previous file listing display.
+* [Feature] `Compare-FileHash` has a new `-Mirror` switch that also returns the destination files that `Copy-FileHash -Mirror` would remove, with a `Status` of `Removed`.
+* [Feature] `Compare-FileHash` has a new `-IncludeEqual` switch that also returns unchanged files, with a `Status` of `Unchanged`.
 * [Feature] `Copy-FileHash` and `Compare-FileHash` now compare file sizes before hashing. A file whose destination is a different size is treated as changed without either file being hashed, and new files are no longer hashed at all. Files are only hashed when both exist and are the same size, which can greatly reduce the time taken for large files or trees.
 
 ## [1.2.0] - 2026-12-18
