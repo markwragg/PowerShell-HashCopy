@@ -1,6 +1,6 @@
 # Change Log
 
-## !Deploy 1.2.0
+## [1.2.0] - 2026-12-18
 
 * [Breaking] `MACTripleDES` and `RIPEMD160` are no longer accepted by `-Algorithm`. `MACTripleDES` never worked with this module, because `Get-FileHash` uses a random key for it each time, so every file always appeared changed. `RIPEMD160` is not supported by `Get-FileHash` on PowerShell 7+. Use `SHA1`, `SHA256` (the default), `SHA384`, `SHA512` or `MD5`.
 * [Fix] A `-Path` containing wildcards (e.g. `C:\Files\*` or `C:\Files\*\logs`) now preserves the folder structure beneath the wildcard in the destination, consistent with `Copy-Item`. Previously each matched item was treated as its own root, so subfolders were flattened into the destination and same-named files from different folders could overwrite each other. This applies to both `Copy-FileHash` and `Compare-FileHash`.
